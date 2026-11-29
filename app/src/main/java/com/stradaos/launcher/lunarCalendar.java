@@ -1,3 +1,5 @@
+package com.stradaos.launcher;
+
 /** 本地农历/节日计算：1900-2100，无网络、无权限、无第三方依赖。 */
 final class lunarCalendar {
 
