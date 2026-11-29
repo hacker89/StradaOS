@@ -120,7 +120,23 @@ final class amapCardHost {
             if (mgr == null) return null;
 
             int id = prefs.getInt(PREF_ID, -1);
-            if (id < 0 || mgr.getAppWidgetInfo(id) == null) {
+            if (id >= 0 && mgr.getAppWidgetInfo(id) != null) {
+                widgetId = id;
+                bound = true;
+            } else {
+                // 从系统反查已经授权给本宿主的 widget（授权回调可能没写回 prefs，例如被欢迎流程打断）。
+                id = -1;
+                for (ComponentName cn : new ComponentName[]{PROVIDER_BIG, PROVIDER_SMALL}) {
+                    int[] ids = mgr.getAppWidgetIds(cn);
+                    if (ids != null && ids.length > 0) { id = ids[0]; break; }
+                }
+                if (id >= 0 && mgr.getAppWidgetInfo(id) != null) {
+                    widgetId = id;
+                    bound = true;
+                    prefs.edit().putInt(PREF_ID, id).apply();
+                }
+            }
+            if (!bound) {
                 // 没有已授权 widget：只有系统/特权桌面能直接绑定；否则需要先 requestBind()。
                 id = host.allocateAppWidgetId();
                 ComponentName pick = null;
@@ -134,9 +150,6 @@ final class amapCardHost {
                 widgetId = id;
                 bound = true;
                 prefs.edit().putInt(PREF_ID, id).apply();
-            } else {
-                widgetId = id;
-                bound = true;
             }
 
             AppWidgetProviderInfo info = mgr.getAppWidgetInfo(widgetId);
