@@ -2467,8 +2467,12 @@ public class Nav {
             if (Build.VERSION.SDK_INT >= 21) {
                 tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, uttId);
             } else {
-                HashMap<String, String> params = new HashMap<String, String>(1);
+                // V13: 与 Welcome.Voice 一致，Android 4.2 上必须显式指定 STREAM_MUSIC，
+                // 否则 TTS 走默认流（通知/闹钟）在车机上可能被静音或听不见。
+                HashMap<String, String> params = new HashMap<String, String>(2);
                 params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId);
+                params.put(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                        String.valueOf(AudioManager.STREAM_MUSIC));
                 tts.speak(text, TextToSpeech.QUEUE_FLUSH, params);
             }
         } catch (Throwable ignored) { }
