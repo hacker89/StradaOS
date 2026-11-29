@@ -3148,6 +3148,11 @@ public class Main extends Activity {
         if (amapWanted && prefs.getBoolean("map_live", true)) {
             try { amapWidgetView = amapHost == null ? null : amapHost.attach(Math.round(mapW), Math.round(mapH)); }
             catch (Throwable e) { amapWidgetView = null; }
+            // 普通桌面无 BIND_APPWIDGET：首次进入高德模式主动请求一次用户授权，
+            // 授权结果在 onActivityResult 里 rebuild；未授权期间照常显示内置地图。
+            if (amapWidgetView == null && amapHost != null && !amapHost.isBound() && amapHost.installed()) {
+                h.post(new Runnable() { public void run() { try { amapHost.requestBind(); } catch (Throwable ignored) { } } });
+            }
         }
         if (amapWidgetView != null) {
             // 高德 widget 自带地图画面与导航位图；停用内置地图，避免两套地图叠加。
