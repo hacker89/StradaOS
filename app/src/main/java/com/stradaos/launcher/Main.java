@@ -1600,7 +1600,7 @@ public class Main extends Activity {
 
         carbMaintBox = null; carbRpm = null;
         cardsClock = false; cdMaintBox = null; cdPlayerOuter = null; cdPlayerTab = null; cdPosTv = null; cdDurTv = null;
-        cdVolTv = null; cdCityTv = null; cdTopWxTv = null; cdWxIc = null; cdMapShadow = null;
+        cdVolTv = null; audioVolTv = null; audioVolRow = null; cdCityTv = null; cdTopWxTv = null; cdWxIc = null; cdMapShadow = null;
         if (cdAnim != null) { cdAnim.cancel(); cdAnim = null; }
         ckClock = false; ckGauge = null; ckLogo = null; ckRing = null; ckHoleMask = null; ckTap = null; ckDot = null;
         ckMapUi = null; ckMaintBox = null; ckWxIc = null; ckWxTv = null; ckCityTv = null;
@@ -3291,6 +3291,14 @@ public class Main extends Activity {
         return lp;
     }
 
+    private TextView audioVolButton(String label, final int dir) {
+        TextView b = tv(label, 14, TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(BTN, 8));
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cardsVolume(dir); } });
+        return b;
+    }
+
     private TextView amapButton(String label, View.OnClickListener click) {
         TextView b = tv(label, 13, TEXT, true);
         b.setGravity(Gravity.CENTER);
@@ -4189,12 +4197,25 @@ public class Main extends Activity {
         // contenido centrado: la tarjeta es más ancha sin la del vehículo y más alta con la barra compacta
         final float dx = (audW - 248) / 2, dy = (cardH - 380) / 2;
         final TextView audioLbl = tv("AUDIO", 11, MUTED, true);
-        placeWrap(card, audioLbl, 18, 14);
+        audioLbl.setVisibility(View.GONE);   // 左上角让给音量调节
         sourceTv = tv("", 11, RED, true);
         sourceTv.setGravity(Gravity.RIGHT);
         sourceTv.setSingleLine(true);
         sourceTv.setPadding(0, 0, (int) (4 * s), 0);   // la última letra en negrita se recortaba en Android 11
-        place(card, sourceTv, 70, 14, audW - 88, 18);   // ancho de sobra: en Android 11 «BLUETOOTH» salía cortado
+        place(card, sourceTv, 124, 14, audW - 142, 18);   // 给音量条留位；「BLUETOOTH」仍不会被裁切
+        LinearLayout vol = new LinearLayout(this);
+        vol.setOrientation(LinearLayout.HORIZONTAL);
+        vol.setGravity(Gravity.CENTER_VERTICAL);
+        vol.setBackground(round((CARD & 0x00FFFFFF) | 0x33000000, 9));
+        TextView vdn = audioVolButton("−", -1), vup = audioVolButton("＋", 1);
+        audioVolTv = tv("", 11, MUTED, true);
+        audioVolTv.setGravity(Gravity.CENTER);
+        vol.addView(vdn, new LinearLayout.LayoutParams((int) (26 * s), (int) (24 * s)));
+        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (40 * s), (int) (24 * s)));
+        vol.addView(vup, new LinearLayout.LayoutParams((int) (26 * s), (int) (24 * s)));
+        place(card, vol, 14, 10, 96, 24);
+        audioVolRow = vol;
+        updateCardsVol();
         playerArt = new PlayerArt(this, s, asset("ic/music_note.png"));
         // Tarjeta alta (barra lateral): diseño vertical que llena el alto en vez de dejar espacio vacío (Andrés, Picanto)
         tallPlayer = cardH - 380 >= 60 || shortVertical;   // vertical bajo: el mismo diseño, calculado con el alto real
@@ -4208,6 +4229,7 @@ public class Main extends Activity {
             place(card, playerArt, 14, 14, A, A);
             card.removeView(audioLbl);
             card.removeView(sourceTv);
+            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 30, 96, 24);
             sourceTv.setGravity(Gravity.LEFT);
             place(card, sourceTv, tx, 22, tw, 18);
             trackTv = tv("Nada sonando", 20, TEXT, true);
@@ -5717,6 +5739,8 @@ public class Main extends Activity {
     private final List<View> cdMapShift = new ArrayList<View>(), cdMapShiftHalf = new ArrayList<View>();
     private android.animation.ValueAnimator cdAnim;
     private TextView cdPosTv, cdDurTv, cdVolTv, cdCityTv, cdTopWxTv, cdWxDay, cdWxTemp, cdWxDesc;
+    private TextView audioVolTv;
+    private View audioVolRow;
     private Faro.Icon cdTopWxIc, cdWxIc;
     private LinearLayout cdWxDays, cdTopWx;
     private float cdWxDaysW, cdWxDaysH, cdMaintW, cdMaintH;
@@ -5785,7 +5809,7 @@ public class Main extends Activity {
         carbMaintBox = null; carbSetOpen = null;
         cdMapShift.clear(); cdMapShiftHalf.clear();
         cdPlayerOuter = null; cdPlayerTab = null; cdMapShadow = null; cdMaintBox = null;
-        cdPosTv = null; cdDurTv = null; cdVolTv = null; cdCityTv = null; cdTopWxTv = null; cdTopWxIc = null; cdTopWx = null;
+        cdPosTv = null; cdDurTv = null; cdVolTv = null; audioVolTv = null; audioVolRow = null; cdCityTv = null; cdTopWxTv = null; cdTopWxIc = null; cdTopWx = null;
         cdWxIc = null; cdWxDays = null;
         if (cdAnim != null) { cdAnim.cancel(); cdAnim = null; }
         // la velocidad va arriba (si está activada); estos no se ven, pero showSpeed los actualiza
@@ -6272,12 +6296,16 @@ public class Main extends Activity {
     }
 
     private void updateCardsVol() {
-        if (cdVolTv == null) return;
         try {
             AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
             int mx = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            cdVolTv.setText(I18n.integer(Math.round(100f * am.getStreamVolume(AudioManager.STREAM_MUSIC) / mx)) + "%");
-        } catch (Throwable e) { cdVolTv.setText(""); }
+            String pct = I18n.integer(Math.round(100f * am.getStreamVolume(AudioManager.STREAM_MUSIC) / mx)) + "%";
+            if (cdVolTv != null) cdVolTv.setText(pct);
+            if (audioVolTv != null) audioVolTv.setText(pct);
+        } catch (Throwable e) {
+            if (cdVolTv != null) cdVolTv.setText("");
+            if (audioVolTv != null) audioVolTv.setText("");
+        }
     }
 
     /** La hora en grande (casi toda la tarjeta) y la fecha debajo. */
@@ -6651,7 +6679,7 @@ public class Main extends Activity {
         faroGauge = null; faroBar = null; faroWxIc = null; faroMaintBox = null; faroPillTv = null; faroPillIc = null;
         carbMaintBox = null; carbSetOpen = null;
         cdMaintBox = null; cdPlayerOuter = null; cdPlayerTab = null; cdMapShadow = null;
-        cdPosTv = null; cdDurTv = null; cdVolTv = null; cdCityTv = null; cdTopWxTv = null; cdTopWxIc = null; cdTopWx = null;
+        cdPosTv = null; cdDurTv = null; cdVolTv = null; audioVolTv = null; audioVolRow = null; cdCityTv = null; cdTopWxTv = null; cdTopWxIc = null; cdTopWx = null;
         cdWxIc = null; cdWxDays = null;
         ckGauge = null; ckLogo = null; ckRing = null; ckHoleMask = null; ckTap = null; ckDot = null; ckMapUi = null;
         ckMaintBox = null; ckWxIc = null; ckWxTv = null; ckCityTv = null;
