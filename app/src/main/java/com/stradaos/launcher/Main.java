@@ -327,6 +327,10 @@ public class Main extends Activity {
             bf.addAction("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED");
             registerReceiver(btConnReceiver, bf);
         } catch (Throwable ignored) { }
+        // Voz → navegación (TXZCore reenvía «navi» aquí en vez de abrir Amap)
+        try {
+            registerReceiver(voiceNavReceiver, new IntentFilter("com.stradaos.launcher.VOICE_NAVIGATE"));
+        } catch (Throwable ignored) { }
     }
 
     // ───────────────────────── audio Bluetooth ─────────────────────────
@@ -541,6 +545,7 @@ public class Main extends Activity {
         try { unregisterReceiver(usbOffReceiver); } catch (Throwable ignored) { }
         try { bt.disconnect(); } catch (Throwable ignored) { }
         try { unregisterReceiver(btConnReceiver); } catch (Throwable ignored) { }
+        try { unregisterReceiver(voiceNavReceiver); } catch (Throwable ignored) { }
         h.removeCallbacks(btTicker);
         h.removeCallbacks(aaWait);
         try { if (mediaWatcher != null) mediaWatcher.stop(); } catch (Throwable ignored) { }
@@ -1365,6 +1370,40 @@ public class Main extends Activity {
 
     private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) { updateClock(); }
+    };
+
+    /**
+     * 语音助手（TXZCore）把「导航去 XX」转发到这里。
+     * voiceNavMode=card → 内置 mapsforge 导航（卡片显示 + TTS）；
+     * voiceNavMode=app  → 原样启动高德 androidauto://navi，等价于改造前的行为。
+     */
+    private final BroadcastReceiver voiceNavReceiver = new BroadcastReceiver() {
+        public void onReceive(Context c, Intent i) {
+            try {
+                android.net.Uri u = i.getData();
+                if (u == null) return;
+                String name = u.getQueryParameter("poiname");
+                String latS = u.getQueryParameter("lat");
+                String lonS = u.getQueryParameter("lon");
+                if (latS == null || lonS == null) return;
+                final double lat = Double.parseDouble(latS);
+                final double lon = Double.parseDouble(lonS);
+                String mode = prefs.getString("voiceNavMode", "card");
+                if ("app".equals(mode)) {
+                    Intent nav = new Intent(Intent.ACTION_VIEW, u);
+                    nav.addCategory(Intent.CATEGORY_DEFAULT);
+                    nav.setPackage("com.autonavi.amapauto");
+                    nav.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try { c.startActivity(nav); } catch (Throwable e) { toast("No se pudo abrir Amap"); }
+                    return;
+                }
+                final Nav.Place dest = Nav.pointPlace(lat, lon);
+                if (name != null && name.length() > 0) dest.name = name;
+                h.post(new Runnable() { public void run() { startInternalNav(dest); } });
+            } catch (Throwable e) {
+                android.util.Log.w("StradaVoiceNav", "bad broadcast", e);
+            }
+        }
     };
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
@@ -12278,6 +12317,11 @@ public class Main extends Activity {
         }});
         row(nv, "App de navegación preferida", "Se abre con el botón del mapa (Waze, Maps, OsmAnd… o integrada en el mapa)", autoLabel("nav_app", NAV_PKGS, "Toca para elegir"),
             new Runnable() { public void run() { pickFor("nav_app", "Navegación"); } });
+        segmented(nv, "Voz → navegación", "Al decir «navegar a…»: tarjeta del mapa ( StradaOS calcula la ruta ) o abrir Amap",
+            new String[]{"Tarjeta", "App Amap"}, "app".equals(prefs.getString("voiceNavMode", "card")) ? 1 : 0,
+            new IntCb() { public void on(int i) {
+                prefs.edit().putString("voiceNavMode", i == 1 ? "app" : "card").apply(); showSettings(settingsCat);
+            }});
         final boolean navIn = "internal".equals(prefs.getString("nav_app", null));
         if (navIn) {
             toggle(nv, "Voz de navegación", "Indicaciones paso a paso habladas durante el recorrido", prefs.getBoolean("nav_voice", true), new IntCb() { public void on(int i) {
