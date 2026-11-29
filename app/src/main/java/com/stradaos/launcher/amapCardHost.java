@@ -10,8 +10,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -29,6 +32,14 @@ import android.widget.FrameLayout;
  * 任何一步失败都返回 null，由调用方回退到内置 mapsforge 地图卡。
  */
 final class amapCardHost {
+    /** 高德 widget 点击回调：由 Main 决定弹卡片输入层还是直接执行纯地图操作。 */
+    interface CardActions {
+        void onSearch();
+        void onPoi(String kind);
+        void onZoom(int dir);
+        void onMute();
+    }
+
     static final String TAG = "AmapCardHost";
     static final String AMAP_PKG = "com.autonavi.amapauto";
     // 4x3 provider：地图画面更大，最贴近首屏地图卡；2x3 作为备选。
@@ -44,6 +55,9 @@ final class amapCardHost {
     private AppWidgetHostView hostView;
     private int widgetId = -1;
     private boolean bound = false;
+    private CardActions actions;
+
+    void setActions(CardActions a) { actions = a; }
 
     amapCardHost(Activity a, SharedPreferences p) {
         act = a;
@@ -188,7 +202,69 @@ final class amapCardHost {
         }
     }
 
-    /** 高德 widget 的点击由高德自己的 PendingIntent 处理；这里只负责把视图铺满卡片。 */
+    /**
+     * 高德 widget 的按钮都是它自己写死的 PendingIntent（搜索会直接拉起高德 Activity）。
+     * RemoteViews.OnClickHandler 在 Android 4.2 与新 SDK 的签名不一致，改用透明触摸层按
+     * 高德控件实际命中区域拦截；不命中时把事件交回 widget，地图拖动/导航点击不受影响。
+     */
+    View touchLayer() {
+        View v = new View(act);
+        final int[] hit = new int[1];
+        v.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View vw, MotionEvent e) {
+                if (actions == null || hostView == null) return false;
+                int a = e.getAction();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    hit[0] = hitId(e);
+                    return hit[0] != 0;
+                }
+                if (hit[0] == 0) return false;
+                if (a == MotionEvent.ACTION_UP) {
+                    dispatch(hit[0]);
+                    hit[0] = 0;
+                    return true;
+                }
+                if (a == MotionEvent.ACTION_CANCEL) { hit[0] = 0; return true; }
+                return true;
+            }
+        });
+        return v;
+    }
+
+    private int hitId(MotionEvent e) {
+        Resources r = act.getResources();
+        if (inside(r, e, "widget_set_destination_container")) return 1;
+        if (inside(r, e, "park_container")) return 2;
+        if (inside(r, e, "oil_container")) return 3;
+        if (inside(r, e, "zoom_in") || inside(r, e, "blank_zoom_in")) return 4;
+        if (inside(r, e, "zoom_out") || inside(r, e, "blank_zoom_out")) return 5;
+        if (inside(r, e, "ll_audio_widget_mute_switch")) return 6;
+        return 0;
+    }
+
+    private boolean inside(Resources r, MotionEvent e, String name) {
+        int id = r.getIdentifier(name, "id", AMAP_PKG);
+        if (id == 0) return false;
+        View child = hostView.findViewById(id);
+        if (child == null || child.getVisibility() != View.VISIBLE) return false;
+        Rect rect = new Rect();
+        child.getHitRect(rect);
+        return rect.contains((int) e.getX(), (int) e.getY());
+    }
+
+    private void dispatch(int code) {
+        switch (code) {
+            case 1: actions.onSearch(); break;
+            case 2: actions.onPoi("停车场"); break;
+            case 3: actions.onPoi("加油站"); break;
+            case 4: actions.onZoom(1); break;
+            case 5: actions.onZoom(-1); break;
+            case 6: actions.onMute(); break;
+            default: break;
+        }
+    }
+
+    /** 把视图铺满卡片。 */
     static FrameLayout.LayoutParams fill() {
         return new FrameLayout.LayoutParams(-1, -1);
     }
