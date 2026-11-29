@@ -41,8 +41,12 @@ public class IconPack {
 
     private IconPack(String pkg, Resources res) { this.pkg = pkg; this.res = res; }
 
+    /** V13: 缓存查询结果；设置页每次切分类都会调用，原实现 5 次同步 Binder 查询导致卡顿。 */
+    private static List<String[]> installedCache;
+
     /** Packs instalados: {paquete, nombre}. */
     public static List<String[]> installed(Context c) {
+        if (installedCache != null) return installedCache;
         PackageManager pm = c.getPackageManager();
         List<String[]> out = new ArrayList<String[]>();
         Set<String> seen = new HashSet<String>();
@@ -58,6 +62,7 @@ public class IconPack {
                 out.add(new String[]{p, label});
             }
         }
+        installedCache = out;
         return out;
     }
 
