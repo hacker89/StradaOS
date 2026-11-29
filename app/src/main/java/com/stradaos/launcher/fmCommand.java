@@ -104,7 +104,8 @@ final class fmCommand {
             public void onServiceConnected(ComponentName name, IBinder service) {
                 try {
                     java.lang.reflect.Method m = service.getClass().getMethod("isRadioPlaying");
-                    out[0] = Boolean.valueOf(m.invoke(service).booleanValue());
+                    Object rv = m.invoke(service);
+                    out[0] = Boolean.valueOf(rv instanceof Boolean ? ((Boolean) rv).booleanValue() : false);
                 } catch (Throwable ignored) { }
                 synchronized (lock) { lock.notifyAll(); }
             }
