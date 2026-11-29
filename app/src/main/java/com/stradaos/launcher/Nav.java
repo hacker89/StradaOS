@@ -743,6 +743,8 @@ public class Nav {
                 boolean avoidTolls = sp != null && sp.getBoolean("nav_avoid_tolls", false);
                 boolean avoidHighways = sp != null && sp.getBoolean("nav_avoid_motorways", false);
                 boolean useTraffic = sp != null && sp.getBoolean("map_traffic", false);
+                boolean offlineFirst = sp == null || sp.getBoolean("nav_offline_first", true);
+                int offlineRadiusKm = sp == null ? 200 : sp.getInt("nav_offline_radius_km", 200);
                 boolean checkIncidents = sp != null && sp.getBoolean("nav_incidents", false);
                 boolean checkCameras = sp != null && sp.getBoolean("nav_speed_cams", false);
                 String ttKey = sp != null ? sp.getString("tomtom_key", "").trim() : "";
@@ -750,10 +752,12 @@ public class Nav {
 
                 List<Route> routes = null;
                 String err = null;
-                boolean offlineMode = !hasNetwork(app) || LiveMapView.isOffline();
+                boolean offlineMode = !hasNetwork(app) || LiveMapView.isOffline()
+                        || (offlineFirst && LiveMapView.fileMap != null);
 
                 if (offlineMode) {
-                    routes = routeFromOfflineList(lat1, lon1, stopsCopy, avoidTolls, avoidHighways);
+                    routes = routeFromOfflineList(lat1, lon1, stopsCopy, avoidTolls, avoidHighways,
+                            offlineRadiusKm * 1000);
                     if ((routes == null || routes.isEmpty()) && app != null && stopsCopy.size() == 1) {
                         Route cached = loadCachedRoute(app, lat1, lon1, dest.lat, dest.lon);
                         if (cached != null) { routes = new ArrayList<Route>(1); routes.add(cached); }
@@ -770,7 +774,8 @@ public class Nav {
                     if (routes == null || routes.isEmpty()) err = errOut[0];
                 }
                 if ((routes == null || routes.isEmpty()) && !offlineMode) {
-                    routes = routeFromOfflineList(lat1, lon1, stopsCopy, avoidTolls, avoidHighways);
+                    routes = routeFromOfflineList(lat1, lon1, stopsCopy, avoidTolls, avoidHighways,
+                            offlineRadiusKm * 1000);
                     if ((routes == null || routes.isEmpty()) && app != null && stopsCopy.size() == 1) {
                         Route cached = loadCachedRoute(app, lat1, lon1, dest.lat, dest.lon);
                         if (cached != null) { routes = new ArrayList<Route>(1); routes.add(cached); }
@@ -1072,7 +1077,7 @@ public class Nav {
     }
 
     private static List<Route> routeFromOfflineList(double lat1, double lon1, List<Place> stops,
-                                                    boolean avoidTolls, boolean avoidHighways) {
+                                                    boolean avoidTolls, boolean avoidHighways, int maxDistM) {
         OfflineMap fm = LiveMapView.fileMap;
         if (fm == null || !fm.contains(lat1, lon1)) return null;
         for (Place p : stops) if (!fm.contains(p.lat, p.lon)) return null;
@@ -1080,7 +1085,7 @@ public class Nav {
         double curLa = lat1, curLo = lon1;
         for (int i = 0; i < stops.size(); i++) {
             Place st = stops.get(i);
-            OfflineMap.RawRoute leg = fm.routeOffline(curLa, curLo, st.lat, st.lon, avoidTolls, avoidHighways);
+            OfflineMap.RawRoute leg = fm.routeOffline(curLa, curLo, st.lat, st.lon, avoidTolls, avoidHighways, maxDistM);
             if (leg == null || leg.hops.isEmpty()) return null;
             if (i == 0) {
                 combined.startLat = leg.startLat;
