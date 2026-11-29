@@ -201,6 +201,10 @@ public class Main extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(BG));
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
         I18n.init(this, prefs);
+        // Internal mapsforge navigation as the default: on a fresh install (no nav_app key yet),
+        // select the built-in turn-by-turn map so the first-screen map card and navigation agree.
+        // If the user later chooses an external app (e.g. AMap), that choice is preserved.
+        if (!prefs.contains("nav_app")) prefs.edit().putString("nav_app", "internal").apply();
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -270,6 +274,13 @@ public class Main extends Activity {
         } catch (Throwable ignored) { }
         try {
             registerReceiver(usbOffReceiver, new IntentFilter("android.hardware.usb.action.USB_DEVICE_DETACHED"));
+        } catch (Throwable ignored) { }
+        // Cámara de reversa: silenciar música al entrar, restaurar al salir.
+        try {
+            IntentFilter rev = new IntentFilter("android.intent.action.BACKCAR_SERVICE");
+            rev.addAction("android.intent.action.BACKCAR_CAMERA_SWITCH");
+            rev.addAction("android.intent.action.BACKCAR_STOP");
+            registerReceiver(reverseReceiver, rev);
         } catch (Throwable ignored) { }
         nowPlaying = new NowPlaying(this, new NowPlaying.Listener() {
             public void onTrack(NowPlaying.Track t) { showTrack(t); }
@@ -461,8 +472,60 @@ public class Main extends Activity {
         }}, prefs.getInt("bt_return_ms", clwBt ? 2000 : 2500));
     }
 
+    /**
+     * Cámara de reversa: el equipo ya muestra la imagen (BackCar.apk, com.clw.backcar) y silencia el audio
+     * si SYSTEM_BACKCARMUTE_ON está activo. Aquí además pausamos la música de StradaOS al entrar en reversa
+     * y la reanudamos al salir, para que no se pierda el momento. No tocamos la cámara nativa.
+     */
+    private final BroadcastReceiver reverseReceiver = new BroadcastReceiver() {
+        public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (a == null) return;
+            // BACKCAR_SERVICE se emite al entrar en reversa (y se reenvía mientras dura).
+            // BACKCAR_CAMERA_SWITCH / BACKCAR_STOP / ACTION_BACKCAR_EXIT al salir.
+            if (a.contains("BACKCAR_SERVICE") && !a.contains("STOP") && !a.contains("EXIT")) {
+                onReverse(true);
+                scheduleReverseRecover(); // si no llega aviso de salida, se restaura solo
+            } else if (a.contains("BACKCAR_CAMERA_SWITCH") || a.contains("BACKCAR_STOP")
+                    || a.contains("BACKCAR_EXIT") || a.contains("BACKCAR_INITED")) {
+                onReverse(false);
+            }
+        }
+    };
+    private boolean reverseMuted;
+    private final Runnable reverseRecover = new Runnable() {
+        public void run() { onReverse(false); }
+    };
+
+    /** Respaldo: si no llega el broadcast de salida, se restaura el audio a los 90 s. */
+    private void scheduleReverseRecover() {
+        h.removeCallbacks(reverseRecover);
+        h.postDelayed(reverseRecover, 90000);
+    }
+
+    private void onReverse(boolean entering) {
+        if (entering) {
+            if (reverseMuted) return;
+            reverseMuted = true;
+            try {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                am.setStreamMute(AudioManager.STREAM_MUSIC, true);
+            } catch (Throwable ignored) { }
+        } else {
+            if (!reverseMuted) return;
+            reverseMuted = false;
+            try {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                am.setStreamMute(AudioManager.STREAM_MUSIC, false);
+            } catch (Throwable ignored) { }
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        h.removeCallbacks(reverseRecover);
+        onReverse(false);
+        try { unregisterReceiver(reverseReceiver); } catch (Throwable ignored) { }
         removeWelcome();
         try { if (welcomeVoice != null) welcomeVoice.shutdown(); } catch (Throwable ignored) { }
         try { getContentResolver().unregisterContentObserver(brightObs); } catch (Throwable ignored) { }
@@ -9249,6 +9312,46 @@ public class Main extends Activity {
         return nombre.length() > 0 ? saludo + ", " + nombre : saludo;
     }
 
+    /**
+     * Sincroniza el reloj del equipo con la hora del satélite (GPS), solo si el desfase supera 30 s y
+     * como máximo una vez por hora. El reloj se desajusta al cortar la alimentación; de él dependen ETA,
+     * clima y registros. Primero intenta la API del sistema (requiere firma de sistema) y, si no,
+     * usa el gateway su (solo funciona cuando el usuario enciende el interruptor Root).
+     */
+    private long lastTimeSync;
+    private void syncTimeFromGps(Location l) {
+        long gpsMs = l.getTime();
+        if (gpsMs <= 0) return;
+        long drift = Math.abs(gpsMs - System.currentTimeMillis());
+        if (drift < 30000) return;
+        if (System.currentTimeMillis() - lastTimeSync < 3600000) return;
+        final long target = gpsMs;
+        lastTimeSync = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            public void run() {
+                // 1) API oculta del sistema (funciona solo con permiso SET_TIME / firma de sistema)
+                try {
+                    java.lang.reflect.Method m = SystemClock.class.getMethod("setCurrentTimeMillis", long.class);
+                    if (Boolean.TRUE.equals(m.invoke(null, target))) return;
+                } catch (Throwable ignored) { }
+                // 2) gateway su: comandos date -s (only when Root switch is on)
+                try {
+                    java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+                    f.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+                    String cmd = "date -s '" + f.format(new java.util.Date(target)) + "'\n";
+                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "sh"});
+                    java.io.OutputStream os = p.getOutputStream();
+                    os.write(cmd.getBytes("UTF-8"));
+                    os.write("exit\n".getBytes("UTF-8"));
+                    os.flush();
+                    os.close();
+                    try { p.waitFor(); } catch (Throwable ignored) { }
+                    p.destroy();
+                } catch (Throwable ignored) { }
+            }
+        }).start();
+    }
+
     private final LocationListener gpsListener = new LocationListener() {
         public void onLocationChanged(Location l) {
             if (!validLoc(l)) return;   // 0,0 sin señal (#37): cuenta como «sin GPS»
@@ -9258,6 +9361,7 @@ public class Main extends Activity {
             feedMap(l);
             sunSpot(l.getLatitude(), l.getLongitude());
             saveLoc(l);
+            syncTimeFromGps(l);
         }
         public void onStatusChanged(String p, int st, Bundle e) { }
         public void onProviderEnabled(String p) { }
@@ -9377,6 +9481,8 @@ public class Main extends Activity {
                 if (mediaWatcher != null && "ms".equals(curOrigin)) {
                     try { done = mediaWatcher.command(which); } catch (Throwable ignored) { }
                 }
+                // Radio FM de la unidad: next/prev cambia de emisora en lugar de canción.
+                if (!done && "Radio".equals(curSource) && which != 0) done = sendRadioCommand(which);
                 if (!done && which == 0) done = startMusicApp();
                 if (!done && !sendBtCommand(code)) sendMediaKey(code);
                 h.postDelayed(new Runnable() { public void run() { updatePlayIcon(); } }, 600);
@@ -9429,6 +9535,24 @@ public class Main extends Activity {
         }
     }
 
+    /**
+     * Radio FM de la unidad (com.clw.fmam): pasa a la emisora siguiente/anterior.
+     * El action NEXT del fabricante lleva un typo real: "ACITON_NEXT_STATION".
+     */
+    private boolean sendRadioCommand(int which) {
+        String a = which > 0 ? "com.clw.fmam.ACITON_NEXT_STATION" : "com.clw.fmam.ACTION_PREV_STATION";
+        boolean sent = false;
+        try {
+            sendBroadcast(new Intent(a).setPackage("com.clw.fmam"));
+            sent = true;
+        } catch (Throwable ignored) { }
+        try {
+            sendBroadcast(new Intent(a));
+            sent = true;
+        } catch (Throwable ignored) { }
+        return sent;
+    }
+
     /** Si suena Bluetooth, controla directamente la app Bluetooth de fábrica (com.clw.btmusic). */
     private boolean sendBtCommand(int code) {
         if (!"Bluetooth".equals(curSource)) return false;
@@ -9437,15 +9561,24 @@ public class Main extends Activity {
             return true;
         }
         if (!clwBt) return false; // sin la app de Clinkway (issue #30)
+        // Fallback: these are BROADCAST actions, not service actions. startService() never delivers them,
+        // which is why next/prev did nothing when the binder transact silently failed. Send as broadcasts,
+        // plus the head unit's private MEDIA_BUTTON_INTERNAL key events as a second fallback.
         String a = code == KeyEvent.KEYCODE_MEDIA_NEXT ? "com.clw.btmusic.next"
                 : code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? "com.clw.btmusic.previous" : "com.clw.btmusic.togglepause";
+        boolean sent = false;
         try {
-            Intent i = new Intent(a);
-            i.setClassName("com.clw.btmusic", "com.clw.btmusic.BTPlaybackService");
-            return startService(i) != null;
-        } catch (Throwable e) {
-            return false;
-        }
+            sendBroadcast(new Intent(a).setPackage("com.clw.btmusic"));
+            sent = true;
+        } catch (Throwable ignored) { }
+        try {
+            Intent mb = new Intent("android.intent.action.MEDIA_BUTTON_INTERNAL");
+            mb.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(SystemClock.uptimeMillis(),
+                    SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 0));
+            sendBroadcast(mb);
+            sent = true;
+        } catch (Throwable ignored) { }
+        return sent;
     }
 
     private void sendMediaKey(int code) {
