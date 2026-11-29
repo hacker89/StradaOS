@@ -263,9 +263,12 @@ final class amapCardHost {
         if (id == 0) return false;
         View child = hostView.findViewById(id);
         if (child == null || child.getVisibility() != View.VISIBLE) return false;
+        // getHitRect() 给的是相对「直接父控件」的坐标，而触摸层铺在 amapWrap 上，
+        // e.getX()/getY() 是相对触摸层（≈hostView）的坐标，两者不在同一坐标系，
+        // 命中判断会整体错位。改用全局可见矩形 + getRawX/getRawY，与父层嵌套无关。
         Rect rect = new Rect();
-        child.getHitRect(rect);
-        return rect.contains((int) e.getX(), (int) e.getY());
+        if (!child.getGlobalVisibleRect(rect)) return false;
+        return rect.contains((int) e.getRawX(), (int) e.getRawY());
     }
 
     private void dispatch(int code) {
