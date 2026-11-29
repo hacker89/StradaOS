@@ -10649,6 +10649,35 @@ public class Main extends Activity {
             .show();
     }
 
+    /** V13: 离线规划半径自定义输入（65–2000 公里）。 */
+    private void radiusCustomDialog() {
+        final android.widget.EditText et = field();
+        et.setSingleLine(true);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(prefs.getInt("nav_offline_radius_km", 200)));
+        et.setSelection(et.getText().length());
+        FrameLayout wrap = new FrameLayout(this);
+        int pad = (int) (20 * s);
+        wrap.setPadding(pad, pad / 2, pad, 0);
+        wrap.addView(et);
+        new TB(this, dlg())
+            .setTitle("离线规划半径（公里）")
+            .setMessage("建议 65–2000。范围越大越占内存、算路越慢；起终点须在已加载 .map 内。")
+            .setView(wrap)
+            .setPositiveButton("Guardar", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    int km;
+                    try { km = Integer.parseInt(et.getText().toString().trim()); }
+                    catch (Throwable e) { toast("Número no válido"); return; }
+                    if (km < 65 || km > 2000) { toast("Usa un valor entre 65 y 2000"); return; }
+                    prefs.edit().putInt("nav_offline_radius_km", km).apply();
+                    showSettings(settingsCat);
+                }
+            })
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
     // ───────────────────────── universal: asistente, color, foto, CarPlay ─────────────────────────
 
     static final String[] ACCENT_NAMES = {"StradaOS", "Rojo", "Naranja", "Amarillo", "Verde", "Turquesa", "Azul", "Morado", "Rosa", "Plata"};
@@ -12640,6 +12669,8 @@ public class Main extends Activity {
             new IntCb() { public void on(int i) {
                 prefs.edit().putString("voiceNavMode", i == 1 ? "app" : "card").apply(); showSettings(settingsCat);
             }});
+        row(nv, "语音测试", "Toca para oír una frase de prueba y ver qué motor de voz usa el equipo", null,
+            new Runnable() { public void run() { Nav.speakTest(Main.this); } });
         final boolean navIn = "internal".equals(prefs.getString("nav_app", null));
         if (navIn) {
             toggle(nv, "Voz de navegación", "Indicaciones paso a paso habladas durante el recorrido", prefs.getBoolean("nav_voice", true), new IntCb() { public void on(int i) {
@@ -12691,13 +12722,18 @@ public class Main extends Activity {
             prefs.getBoolean("nav_offline_first", true), new IntCb() { public void on(int i) {
                 prefs.edit().putBoolean("nav_offline_first", i == 1).apply(); showSettings(settingsCat);
             }});
-        final int[] offlineKm = {65, 100, 200, 300, 500};
-        final String[] offlineLabels = {"65 公里", "100 公里", "200 公里（默认）", "300 公里", "500 公里（无人区）"};
+        final int[] offlineKm = {65, 100, 200, 300, 500, 800};
+        final String[] offlineLabels = {"65 公里", "100 公里", "200 公里（默认）", "300 公里（无人区）", "500 公里（无人区）", "800 公里（无人区）", "自己填写…"};
         int curKm = prefs.getInt("nav_offline_radius_km", 200), curIdx = 2;
         for (int i = 0; i < offlineKm.length; i++) if (offlineKm[i] == curKm) curIdx = i;
-        segmented(off, "离线规划半径", "起终点都必须在已加载 .map 范围内；调大范围会占用更多内存、算路更慢",
+        // V13: 原先 5 个分段按钮在窄屏把左侧标题/说明挤成竖排，改为下拉单行；末项「自己填写…」可输入任意公里数。
+        choice(off, "离线规划半径", "起终点须在已加载 .map 内；范围越大越占内存、算路越慢",
             offlineLabels, curIdx, new IntCb() { public void on(int i) {
-                prefs.edit().putInt("nav_offline_radius_km", offlineKm[i]).apply(); showSettings(settingsCat);
+                if (i < offlineKm.length) {
+                    prefs.edit().putInt("nav_offline_radius_km", offlineKm[i]).apply(); showSettings(settingsCat);
+                } else {
+                    radiusCustomDialog();
+                }
             }});
         row(off, "Descargar un mapa", "Elige tu país: se descarga gratis de OpenStreetMap (mapsforge) y se usa sin internet", null,
             new Runnable() { public void run() {
