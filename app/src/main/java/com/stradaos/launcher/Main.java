@@ -10382,27 +10382,16 @@ public class Main extends Activity {
         }
     }
 
-    /** Cambia el idioma («auto», «es», «en», «pt», «it», «de», «ms», «ar») y reconstruye la pantalla. */
+    /** TZ build: idioma fijo chino simplificado; se ignora el código recibido. */
     private void setLanguage(String code) {
-        prefs.edit().putString("lang", code).apply();
-        I18n.set(this, "auto".equals(code) ? I18n.system() : code);
+        prefs.edit().putString("lang", "zh").apply();
+        I18n.set(this, "zh");
         rebuild();
     }
 
-    /** Primer paso del asistente: idioma (preseleccionado el del sistema). */
+    /** Primer paso del asistente: en esta build solo hay chino, así que se omite la elección de idioma. */
     private void wizard() {
-        int sel = Math.max(0, java.util.Arrays.asList(I18n.CODES).indexOf(I18n.lang));
-        wizardDlg = new TB(this, dlg()).raw()
-            .setTitle("Idioma · Language · Langue · Lingua · Sprache · Bahasa · Dil · Nyelv · اللغة")
-            .setSingleChoiceItems(I18n.NAMES, sel, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
-                    d.dismiss();
-                    setLanguage(I18n.CODES[w]);
-                    wizardWelcome();
-                }
-            })
-            .setCancelable(false)
-            .show();
+        wizardWelcome();
     }
     private android.app.Dialog wizardDlg;
 
@@ -10830,7 +10819,8 @@ public class Main extends Activity {
         LIGHT = !themeDark(mode);
         if (LIGHT) {
             BG = 0xFFE9ECF1; CARD = 0xFFFFFFFF; INNER = 0xFFF1F3F7; BTN = 0xFFE2E6EC; DOCK = 0xFFDDE1E8;
-            TEXT = 0xFF14161B; MUTED = 0xFF6B7280; SOFT = 0xFF3A404C; CIRCLE = 0xFFFFFFFF; ICON = 0xFF2B303A;
+            // TZ: darken light-theme text for the car screen (was TEXT 14161B / MUTED 6B7280 / SOFT 3A404C)
+            TEXT = 0xFF0A0C10; MUTED = 0xFF3F4855; SOFT = 0xFF222832; CIRCLE = 0xFFFFFFFF; ICON = 0xFF20252E;
         } else {
             BG = 0xFF15171C; CARD = 0xFF1E2128; INNER = 0xFF262A33; BTN = 0xFF2A2E37; DOCK = 0xFF0D0E11;
             TEXT = 0xFFF2F3F5; MUTED = 0xFF8B9099; SOFT = 0xFFC5C8CE; CIRCLE = 0xFF23262E; ICON = 0xFFFFFFFF;
@@ -12803,22 +12793,7 @@ public class Main extends Activity {
 
     private void catSystem(LinearLayout body) {
         LinearLayout lg = section(body, "Idioma");
-        String lpref = I18n.pref(prefs);
-        int li = java.util.Arrays.asList(I18n.CODES).indexOf(lpref);
-        row(lg, "Idioma", "Automático: el del sistema", li >= 0 ? I18n.NAMES[li] : I18n.t("Automático"), new Runnable() { public void run() {
-            final String[] opts = new String[I18n.NAMES.length + 1];
-            opts[0] = I18n.t("Automático");
-            System.arraycopy(I18n.NAMES, 0, opts, 1, I18n.NAMES.length);
-            int sel = java.util.Arrays.asList(I18n.CODES).indexOf(I18n.pref(prefs)) + 1;
-            new TB(Main.this, dlg()).raw()
-                .setTitle(I18n.t("Idioma"))
-                .setSingleChoiceItems(opts, sel, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                    d.dismiss();
-                    setLanguage(w == 0 ? "auto" : I18n.CODES[w - 1]);
-                    showSettings(settingsCat);
-                }})
-                .show();
-        }});
+        row(lg, "Idioma", "车机版仅支持简体中文", I18n.NAMES[0], null);
         LinearLayout bk = section(body, "Copia de seguridad");
         long lastBk = prefs.getLong("backup_last", 0);
         row(bk, "Guardar una copia", "Ajustes, mantenimientos, kilometraje y la foto del vehículo en un archivo, en la pantalla o en una USB. Nada se sube a internet",
