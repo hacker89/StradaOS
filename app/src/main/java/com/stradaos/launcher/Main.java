@@ -13293,38 +13293,8 @@ public class Main extends Activity {
         row(c, "Registro de fallos", "Cierres inesperados o bloqueos de StradaOS en esta pantalla", Guard.read(this) == null ? "Sin fallos" : "Ver",
             new Runnable() { public void run() { showGuardLog(); } });
 
-        LinearLayout u = section(body, "Actualizaciones");
-        final boolean fd = Updates.fromFdroid(this);
-        if (fd) row(u, "Instalado desde " + Updates.storeName(this), "Las actualizaciones llegan por esa app", null, null);
-        toggle(u, fd ? "Avisar también de versiones en GitHub" : "Comprobar actualizaciones automáticamente",
-            fd ? "Opcional: las descargas de GitHub no pasan por la revisión de la tienda" : "Al abrir StradaOS con internet, una vez al día",
-            prefs.getBoolean("auto_update", !fd), new IntCb() { public void on(final int i) {
-                if (i == 1 && fd) {
-                    new TB(Main.this, dlg()).setTitle("Actualizaciones desde GitHub")
-                        .setMessage("Instalaste StradaOS desde " + Updates.storeName(Main.this) + ". Si activas esto, StradaOS revisará una vez al día las versiones publicadas en github.com/" + Updates.OWNER + "/" + Updates.REPO + " y te ofrecerá descargarlas desde ahí.\n\nEsas descargas no pasan por la revisión de la tienda. Puede que GitHub tenga una versión un poco antes que la tienda.")
-                        .setPositiveButton("Activar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                            prefs.edit().putBoolean("auto_update", true).apply(); showSettings(settingsCat); } })
-                        .setNegativeButton("Cancelar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { showSettings(settingsCat); } })
-                        .show();
-                    return;
-                }
-                prefs.edit().putBoolean("auto_update", i == 1).apply(); showSettings(settingsCat);
-            }});
-        row(u, "Canal de actualizaciones", null, fd ? Updates.storeName(this) : "GitHub Releases", null);
-        long last = prefs.getLong("upd_last", 0);
-        row(u, "Buscar actualizaciones", last == 0 ? "Aún no se ha comprobado"
-                : "Última comprobación: " + new SimpleDateFormat("yyyy-MM-dd HH:mm", ES).format(new Date(last)), null,
-            new Runnable() { public void run() { checkUpdates(true); } });
-
-        LinearLayout k = section(body, "Comunidad");
-        row(k, "Dar una estrella en GitHub", "Ayuda a que más personas encuentren StradaOS", "★",
-            new Runnable() { public void run() { linkDialog("Dar una estrella ⭐", "Abre el repositorio y toca «Star». ¡Gracias!", Updates.REPO_URL); } });
-        row(k, "Donar", "Si StradaOS revivió tu pantalla, invítame un café", "☕",
-            new Runnable() { public void run() { linkDialog("Apoya el proyecto ☕", "StradaOS es gratis. Las donaciones ayudan a mantenerlo y a probarlo en más pantallas.", Updates.donateUrl(Main.this)); } });
-        row(k, "Reportar un problema o sugerir algo", "Crea un «issue» en GitHub (adjunta el diagnóstico)", null,
-            new Runnable() { public void run() { linkDialog("Reportar un problema", "Cuenta tu modelo de pantalla y su versión de Android. Puedes adjuntar la carpeta StradaDiag (Sistema → Exportar diagnóstico).", Updates.ISSUES_URL); } });
-        row(k, "Código fuente", Updates.REPO_URL.replace("https://", ""), null,
-            new Runnable() { public void run() { linkDialog("Código fuente", "Licencia GPL-3.0", Updates.REPO_URL); } });
+        // [TZ] Se quitaron los grupos «Actualizaciones» y «Comunidad» (actualización automática,
+        //      buscar versiones, estrella, donación, reporte y enlaces) para una pantalla sin internet.
 
         LinearLayout l = section(body, "Créditos y licencias");
         row(l, "Licencia", "GNU General Public License v3.0", null, null);
@@ -13347,21 +13317,8 @@ public class Main extends Activity {
         if (!homeAsked && prefs.getBoolean("setup_done", false) && !prefs.getBoolean("home_never", false) && askDefaultHome(null)) return;
         if (oilAlert()) return;
         if (maintAlert()) return;
-        long now = System.currentTimeMillis();
-        boolean auto = prefs.getBoolean("auto_update", !Updates.fromFdroid(this));
-        if (getPackageName().endsWith(".debug")) auto = false;   // la versión de prueba no ofrece actualizar a la normal
-        if (auto && now - prefs.getLong("upd_last", 0) > 20L * 3600 * 1000) { checkUpdates(false); return; }
-        // recuadro tipo SimpMusic: tras 5 días de uso y 15 aperturas, y luego cada 45 días si eligió «Más tarde»
-        int opens = prefs.getInt("opens", 0) + 1;
-        long first = prefs.getLong("first_use", 0);
-        SharedPreferences.Editor e = prefs.edit().putInt("opens", opens);
-        if (first == 0) e.putLong("first_use", first = now);
-        e.apply();
-        long next = prefs.getLong("enjoy_next", first + 5L * 24 * 3600 * 1000);
-        if (!promptShown && opens >= 15 && now >= next && !prefs.getBoolean("enjoy_done", false)) {
-            promptShown = true;
-            enjoyDialog();
-        }
+        // [TZ] Sin comprobación automática de actualizaciones ni recuadro de puntuación:
+        //      la pantalla del coche no necesita consultar GitHub ni molestar al conductor.
     }
 
     private void checkUpdates(final boolean manual) {
