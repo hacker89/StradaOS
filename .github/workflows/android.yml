@@ -31,13 +31,20 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "STRADAOS_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
-      - name: Compilar APK de release
+      - name: Compilar APK de release (+ debug solo para pruebas)
         env:
           STRADAOS_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           STRADAOS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           STRADAOS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease
+        run: ./gradlew --no-daemon assembleRelease assembleDebug
+      # Entregable: release, paquete com.stradaos.launcher (sin .debug), firma fija.
       - uses: actions/upload-artifact@v4
         with:
           name: StradaOS-release-apk
           path: app/build/outputs/apk/release/*.apk
+      # Solo verificación en emulador: debug (.debug) permite run-as/saltar asistente.
+      # NO es entregable y NO se copia a la carpeta de flasheo.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StradaOS-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
