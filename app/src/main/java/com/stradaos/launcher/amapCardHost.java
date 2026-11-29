@@ -57,6 +57,8 @@ final class amapCardHost {
     private boolean bound = false;
     private CardActions actions;
     private Resources amapRes;
+    /** 高德资源 id 解析状态：-1 未知，0 可用，1 全部失效（高德升级换布局）。P1③ 兜底用。 */
+    private int idsState = -1;
 
     void setActions(CardActions a) { actions = a; }
 
@@ -110,13 +112,31 @@ final class amapCardHost {
 
     boolean isBound() { return bound && widgetId >= 0; }
 
-    /** 授权界面返回后调用：检查 requestBind() 落盘的 widget id 是否已生效。 */
+    /**
+     * P2④ provider 校验：id 指向的 widget 必须确实属于高德。
+     * 仅判 getAppWidgetInfo(id)!=null 不够——id 可能被系统回收后分给别的 widget，
+     * 那样 attach() 会把别人的 RemoteViews 当高德卡片显示。
+     */
+    private boolean isAmapWidget(AppWidgetManager mgr, int id) {
+        try {
+            android.appwidget.AppWidgetProviderInfo info = mgr.getAppWidgetInfo(id);
+            if (info == null || info.provider == null) return false;
+            String pkg = info.provider.getPackageName();
+            if (!AMAP_PKG.equals(pkg)) return false;
+            String cls = info.provider.getClassName();
+            return PROVIDER_BIG.getClassName().equals(cls) || PROVIDER_SMALL.getClassName().equals(cls);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 授权界面返回后调用：检查 requestBind() 落盘的 widget id 是否已生效且属于高德。 */
     boolean tryAdopt(SharedPreferences p) {
         int id = p.getInt(PREF_ID, -1);
         if (id < 0) return false;
         try {
             AppWidgetManager mgr = AppWidgetManager.getInstance(act);
-            if (mgr == null || mgr.getAppWidgetInfo(id) == null) return false;
+            if (mgr == null || !isAmapWidget(mgr, id)) return false;
             widgetId = id;
             bound = true;
             return true;
@@ -174,7 +194,7 @@ final class amapCardHost {
             // 注意：不能用 getAppWidgetIds(高德provider) 反查——Android 12 起该 API 只允许查询
             // 属于调用者自己包的 provider，查高德会抛 SecurityException。改为信任 requestBind()
             // 落盘的 id，用 getAppWidgetInfo(id) 校验它是否已授权绑定成功。
-            if (id >= 0 && mgr.getAppWidgetInfo(id) != null) {
+            if (id >= 0 && isAmapWidget(mgr, id)) {
                 widgetId = id;
                 bound = true;
             }
@@ -249,6 +269,15 @@ final class amapCardHost {
 
     private int hitId(MotionEvent e) {
         Resources r = amapResources();
+        // P1③ 兜底：高德升级若换了布局 id，三个关键容器 id 会全部解析不到。
+        // 此时绝不能返回 0（会穿透到高德 App），改为任意点击都弹我们的通用输入层（code 7）。
+        if (idsState < 0) {
+            int a = r.getIdentifier("widget_set_destination_container", "id", AMAP_PKG);
+            int b = r.getIdentifier("park_container", "id", AMAP_PKG);
+            int c = r.getIdentifier("oil_container", "id", AMAP_PKG);
+            idsState = (a == 0 && b == 0 && c == 0) ? 1 : 0;
+        }
+        if (idsState == 1) return 7;
         if (inside(r, e, "widget_set_destination_container")) return 1;
         if (inside(r, e, "park_container")) return 2;
         if (inside(r, e, "oil_container")) return 3;
@@ -279,6 +308,7 @@ final class amapCardHost {
             case 4: actions.onZoom(1); break;
             case 5: actions.onZoom(-1); break;
             case 6: actions.onMute(); break;
+            case 7: actions.onSearch(); break; // 资源 id 全失效时的通用兜底：弹输入层，不穿透
             default: break;
         }
     }
@@ -295,6 +325,8 @@ final class amapCardHost {
         widgetId = -1;
         bound = false;
         hostView = null;
+        amapRes = null;
+        idsState = -1;
         prefs.edit().remove(PREF_ID).apply();
     }
 }
