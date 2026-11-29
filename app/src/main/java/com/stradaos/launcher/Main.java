@@ -672,8 +672,11 @@ public class Main extends Activity {
         tc.setGravity(Gravity.CENTER);
         idleClock = tv("", 150 * f, col, false);
         idleClock.setGravity(Gravity.CENTER);
-        idleDate = tv("", 30 * f, col, false);
+        idleDate = tv("", 26 * f, col, false);
         idleDate.setGravity(Gravity.CENTER);
+        idleDate.setSingleLine(false);
+        idleDate.setMaxLines(2);
+        idleDate.setEllipsize(null);
         idleDate.setAlpha(0.7f);
         idleDate.setPadding(0, (int) (10 * s), 0, 0);
         tc.addView(idleClock, new LinearLayout.LayoutParams(-2, -2));
@@ -725,8 +728,8 @@ public class Main extends Activity {
         String fmt = prefs.getString("clock", "auto");
         boolean h24 = "24".equals(fmt) || ("auto".equals(fmt) && android.text.format.DateFormat.is24HourFormat(this));
         idleClock.setText(I18n.sdf(h24 ? "HH:mm" : "h:mm").format(now));
-        String d = I18n.sdf(I18n.datePattern()).format(now);
-        idleDate.setText(d.substring(0, 1).toUpperCase(I18n.loc) + d.substring(1));
+        String[] d = lunarCalendar.idleLines(now);
+        idleDate.setText(d[0] + "\n" + d[1]);
     }
 
     /** Android 6+: respuesta a la solicitud de permisos. */
@@ -1423,7 +1426,7 @@ public class Main extends Activity {
                     nav.addCategory(Intent.CATEGORY_DEFAULT);
                     nav.setPackage("com.autonavi.amapauto");
                     nav.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try { c.startActivity(nav); } catch (Throwable e) { toast("No se pudo abrir Amap"); }
+                    try { c.startActivity(nav); } catch (Throwable e) { toast("无法打开高德地图"); }
                     return;
                 }
                 final Nav.Place dest = Nav.pointPlace(lat, lon);
@@ -12204,7 +12207,7 @@ public class Main extends Activity {
                 prefs.getInt("idle_color", 0), new IntCb() { public void on(int i) {
                     prefs.edit().putInt("idle_color", i).apply(); showSettings(settingsCat);
                 }});
-            choice(idl, "Fondo", null, IDLE_BG_LABELS,
+            choice(idl, "背景", null, IDLE_BG_LABELS,
                 prefs.getInt("idle_bg", 0), new IntCb() { public void on(int i) {
                     prefs.edit().putInt("idle_bg", i).apply(); showSettings(settingsCat);
                 }});
@@ -12342,8 +12345,8 @@ public class Main extends Activity {
         }});
         row(nv, "App de navegación preferida", "Se abre con el botón del mapa (Waze, Maps, OsmAnd… o integrada en el mapa)", autoLabel("nav_app", NAV_PKGS, "Toca para elegir"),
             new Runnable() { public void run() { pickFor("nav_app", "Navegación"); } });
-        segmented(nv, "Voz → navegación", "Al decir «navegar a…»: tarjeta del mapa ( StradaOS calcula la ruta ) o abrir Amap",
-            new String[]{"Tarjeta", "App Amap"}, "app".equals(prefs.getString("voiceNavMode", "card")) ? 1 : 0,
+        segmented(nv, "语音导航", "说“导航去……”时：地图卡片（StradaOS 本地算路线）或打开高德",
+            new String[]{"地图卡片", "高德地图"}, "app".equals(prefs.getString("voiceNavMode", "card")) ? 1 : 0,
             new IntCb() { public void on(int i) {
                 prefs.edit().putString("voiceNavMode", i == 1 ? "app" : "card").apply(); showSettings(settingsCat);
             }});
