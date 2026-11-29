@@ -80,12 +80,30 @@ final class amapCardHost {
 
     boolean isBound() { return bound && widgetId >= 0; }
 
+    /** 授权界面返回后调用：检查 requestBind() 落盘的 widget id 是否已生效。 */
+    boolean tryAdopt(SharedPreferences p) {
+        int id = p.getInt(PREF_ID, -1);
+        if (id < 0) return false;
+        try {
+            AppWidgetManager mgr = AppWidgetManager.getInstance(act);
+            if (mgr == null || mgr.getAppWidgetInfo(id) == null) return false;
+            widgetId = id;
+            bound = true;
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /** 请求用户确认绑定（普通桌面无 BIND_APPWIDGET 时走这里）。 */
     boolean requestBind() {
         if (!installed()) return false;
         ensureHost();
         int id = host.allocateAppWidgetId();
         widgetId = id;
+        // 系统授权界面 AllowBindAppWidgetActivity 不向调用方返回 onActivityResult，
+        // 所以先把分配的 id 落盘：授权成功后该 id 指向高德 widget，attach() 用 getAppWidgetInfo 校验即可。
+        prefs.edit().putInt(PREF_ID, id).apply();
         // ACTION_BIND_APPWIDGET 是框架隐藏常量，公开 API 未暴露，直接用官方字符串值。
         Intent i = new Intent("android.appwidget.action.APPWIDGET_BIND");
         i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
@@ -96,6 +114,7 @@ final class amapCardHost {
             Log.w(TAG, "requestBind", e);
             try { host.deleteAppWidgetId(id); } catch (Throwable ignored) { }
             widgetId = -1;
+            prefs.edit().remove(PREF_ID).apply();
             return false;
         }
     }
@@ -120,21 +139,12 @@ final class amapCardHost {
             if (mgr == null) return null;
 
             int id = prefs.getInt(PREF_ID, -1);
+            // 注意：不能用 getAppWidgetIds(高德provider) 反查——Android 12 起该 API 只允许查询
+            // 属于调用者自己包的 provider，查高德会抛 SecurityException。改为信任 requestBind()
+            // 落盘的 id，用 getAppWidgetInfo(id) 校验它是否已授权绑定成功。
             if (id >= 0 && mgr.getAppWidgetInfo(id) != null) {
                 widgetId = id;
                 bound = true;
-            } else {
-                // 从系统反查已经授权给本宿主的 widget（授权回调可能没写回 prefs，例如被欢迎流程打断）。
-                id = -1;
-                for (ComponentName cn : new ComponentName[]{PROVIDER_BIG, PROVIDER_SMALL}) {
-                    int[] ids = mgr.getAppWidgetIds(cn);
-                    if (ids != null && ids.length > 0) { id = ids[0]; break; }
-                }
-                if (id >= 0 && mgr.getAppWidgetInfo(id) != null) {
-                    widgetId = id;
-                    bound = true;
-                    prefs.edit().putInt(PREF_ID, id).apply();
-                }
             }
             if (!bound) {
                 // 没有已授权 widget：只有系统/特权桌面能直接绑定；否则需要先 requestBind()。
