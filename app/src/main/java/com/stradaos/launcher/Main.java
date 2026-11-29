@@ -3299,6 +3299,30 @@ public class Main extends Activity {
         return b;
     }
 
+    private TextView audioMuteButton(String label, final boolean mute) {
+        TextView b = tv(label, 12, TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(BTN, 8));
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setAudioMuted(mute); } });
+        return b;
+    }
+
+    /** 静音保存当前媒体音量，恢复时还原；不用 setStreamMute，避免和倒车静音的标志位打架。 */
+    private void setAudioMuted(boolean mute) {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            if (mute) {
+                prefs.edit().putInt("audio_vol_before_mute", am.getStreamVolume(AudioManager.STREAM_MUSIC)).apply();
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+            } else {
+                int prev = prefs.getInt("audio_vol_before_mute", Math.round(max * 0.5f));
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.max(0, Math.min(max, prev)), 0);
+            }
+        } catch (Throwable ignored) { }
+        updateCardsVol();
+    }
+
     private TextView amapButton(String label, View.OnClickListener click) {
         TextView b = tv(label, 13, TEXT, true);
         b.setGravity(Gravity.CENTER);
@@ -4202,7 +4226,7 @@ public class Main extends Activity {
         sourceTv.setGravity(Gravity.RIGHT);
         sourceTv.setSingleLine(true);
         sourceTv.setPadding(0, 0, (int) (4 * s), 0);   // la última letra en negrita se recortaba en Android 11
-        place(card, sourceTv, 124, 14, audW - 142, 18);   // 给音量条留位；「BLUETOOTH」仍不会被裁切
+        place(card, sourceTv, 204, 14, audW - 222, 18);   // 给音量条留位；「BLUETOOTH」仍不会被裁切
         LinearLayout vol = new LinearLayout(this);
         vol.setOrientation(LinearLayout.HORIZONTAL);
         vol.setGravity(Gravity.CENTER_VERTICAL);
@@ -4210,10 +4234,12 @@ public class Main extends Activity {
         TextView vdn = audioVolButton("−", -1), vup = audioVolButton("＋", 1);
         audioVolTv = tv("", 11, MUTED, true);
         audioVolTv.setGravity(Gravity.CENTER);
-        vol.addView(vdn, new LinearLayout.LayoutParams((int) (26 * s), (int) (24 * s)));
-        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (40 * s), (int) (24 * s)));
-        vol.addView(vup, new LinearLayout.LayoutParams((int) (26 * s), (int) (24 * s)));
-        place(card, vol, 14, 10, 96, 24);
+        vol.addView(vdn, new LinearLayout.LayoutParams((int) (24 * s), (int) (24 * s)));
+        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (38 * s), (int) (24 * s)));
+        vol.addView(vup, new LinearLayout.LayoutParams((int) (24 * s), (int) (24 * s)));
+        vol.addView(audioMuteButton("静音", true), new LinearLayout.LayoutParams((int) (42 * s), (int) (24 * s)));
+        vol.addView(audioMuteButton("恢复", false), new LinearLayout.LayoutParams((int) (42 * s), (int) (24 * s)));
+        place(card, vol, 14, 10, 182, 24);
         audioVolRow = vol;
         updateCardsVol();
         playerArt = new PlayerArt(this, s, asset("ic/music_note.png"));
@@ -4229,7 +4255,7 @@ public class Main extends Activity {
             place(card, playerArt, 14, 14, A, A);
             card.removeView(audioLbl);
             card.removeView(sourceTv);
-            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 30, 96, 24);
+            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 30, 182, 24);
             sourceTv.setGravity(Gravity.LEFT);
             place(card, sourceTv, tx, 22, tw, 18);
             trackTv = tv("Nada sonando", 20, TEXT, true);
@@ -12631,6 +12657,18 @@ public class Main extends Activity {
             row(off, LiveMapView.fileMap != null ? LiveMapView.fileMap.describe() : I18n.t("No se pudo abrir: " + LiveMapView.fileErr),
                 "Toca para dejar de usarlo o borrarlo", null, new Runnable() { public void run() { mapFileOptions(); } });
         }
+        toggle(off, "离线优先规划", "本地 .map 已加载时优先用离线 A* 算路，失败再联网；不依赖网络状态判断",
+            prefs.getBoolean("nav_offline_first", true), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("nav_offline_first", i == 1).apply(); showSettings(settingsCat);
+            }});
+        final int[] offlineKm = {65, 100, 200, 300, 500};
+        final String[] offlineLabels = {"65 公里", "100 公里", "200 公里（默认）", "300 公里", "500 公里（无人区）"};
+        int curKm = prefs.getInt("nav_offline_radius_km", 200), curIdx = 2;
+        for (int i = 0; i < offlineKm.length; i++) if (offlineKm[i] == curKm) curIdx = i;
+        segmented(off, "离线规划半径", "起终点都必须在已加载 .map 范围内；调大范围会占用更多内存、算路更慢",
+            offlineLabels, curIdx, new IntCb() { public void on(int i) {
+                prefs.edit().putInt("nav_offline_radius_km", offlineKm[i]).apply(); showSettings(settingsCat);
+            }});
         row(off, "Descargar un mapa", "Elige tu país: se descarga gratis de OpenStreetMap (mapsforge) y se usa sin internet", null,
             new Runnable() { public void run() {
                 if (MapDownload.running || MapDownload.paused(Main.this)) downloadOptions(); else chooseMapToDownload("");
