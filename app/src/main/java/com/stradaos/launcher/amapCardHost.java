@@ -86,7 +86,8 @@ final class amapCardHost {
         ensureHost();
         int id = host.allocateAppWidgetId();
         widgetId = id;
-        Intent i = new Intent(AppWidgetManager.ACTION_BIND_APPWIDGET);
+        // ACTION_BIND_APPWIDGET 是框架隐藏常量，公开 API 未暴露，直接用官方字符串值。
+        Intent i = new Intent("android.appwidget.action.APPWIDGET_BIND");
         i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
         try {
             act.startActivityForResult(i, REQ_BIND);
