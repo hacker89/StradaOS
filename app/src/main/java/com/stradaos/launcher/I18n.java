@@ -21,11 +21,12 @@ import java.util.regex.Pattern;
  * tabla. En la traducción, {1}, {2}… permiten cambiar el orden. Si un texto no está en la tabla queda en español.
  */
 public class I18n {
-    static final String[] CODES = {"es", "en", "pt", "it", "de", "ms", "ar", "tr", "fr", "zh", "hu", "pl", "ru"};
-    static final String[] NAMES = {"Español", "English", "Português", "Italiano", "Deutsch", "Melayu", "العربية", "Türkçe", "Français", "中文", "Magyar", "Polski", "Русский"};
+    // TZ car head unit: only Simplified Chinese. Other translations are kept in assets but unreachable.
+    static final String[] CODES = {"zh"};
+    static final String[] NAMES = {"中文"};
 
-    static String lang = "es";
-    static Locale loc = new Locale("es", "CO");
+    static String lang = "zh";
+    static Locale loc = Locale.SIMPLIFIED_CHINESE;
     /** Locale de los números: en árabe se usan dígitos latinos (0-9), no ٠-٩. */
     static Locale num = loc;
     private static final HashMap<String, String> map = new HashMap<String, String>();
@@ -45,18 +46,16 @@ public class I18n {
     /** Idioma guardado («auto», «es», «en», «pt», «it», «de», «ms», «ar», «tr», «fr», «zh», «hu»). Instalaciones anteriores a los idiomas siguen en español. */
     static String pref(SharedPreferences p) {
         String v = p.getString("lang", null);
-        if (v == null) {
-            v = p.getBoolean("setup_done", false) ? "es" : "auto";
+        if (!"zh".equals(v)) {
+            v = "zh";
             p.edit().putString("lang", v).apply();
         }
         return v;
     }
 
-    /** Idioma del sistema si es uno de los disponibles; si no, inglés. */
+    /** Idioma del sistema: fijo chino en esta build de car head unit. */
     static String system() {
-        String l = Locale.getDefault().getLanguage();
-        for (String c : CODES) if (c.equals(l)) return l;
-        return "en";
+        return "zh";
     }
 
     static void init(Context c, SharedPreferences p) {
@@ -65,22 +64,16 @@ public class I18n {
     }
 
     static synchronized void set(Context c, String code) {
-        if (code == null) code = "es";
+        // TZ car head unit: ignore any requested code, always Simplified Chinese.
+        code = "zh";
         lang = code;
         audit = c != null && c.getPackageName().endsWith(".debug");
         missed.clear();
-        loc = "en".equals(code) ? Locale.US : "pt".equals(code) ? new Locale("pt", "BR")
-            : "it".equals(code) ? Locale.ITALY : "de".equals(code) ? Locale.GERMANY
-            : "ms".equals(code) ? new Locale("ms", "MY") : "ar".equals(code) ? new Locale("ar")
-            : "tr".equals(code) ? new Locale("tr", "TR") : "fr".equals(code) ? Locale.FRANCE
-            : "zh".equals(code) ? Locale.SIMPLIFIED_CHINESE : "hu".equals(code) ? new Locale("hu", "HU")
-            : "pl".equals(code) ? new Locale("pl", "PL") : "ru".equals(code) ? new Locale("ru", "RU")
-            : new Locale("es", "CO");
-        num = "ar".equals(code) ? Locale.US : loc;
+        loc = Locale.SIMPLIFIED_CHINESE;
+        num = loc;
         map.clear();
         pats.clear();
         cache.clear();
-        if ("es".equals(code)) return;
         try {
             BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open("i18n/" + code + ".txt"), "UTF-8"));
             String line;
