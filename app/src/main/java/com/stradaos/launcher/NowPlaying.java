@@ -60,7 +60,12 @@ public class NowPlaying {
         "com.autochips.bluetooth.MUSIC_INFO", "com.autochips.bt.music.id3",
         "com.nwd.action.ACTION_BT_MUSIC_ID3",
         // Radio FM de la unidad (Clinkway com.clw.fmam, verificado en este equipo AC8227):
-        // com.clw.radio.data lleva frequency/psname; TA_START/STOP son avisos de tráfico.
+        // com.clw.fmamwidget.widget.action.DATA_CHANGED = emisión REAL y continua de frecuencia
+        //   (sticky broadcast, extra "freq" int en unidades x100 => 10110 = 101.10 MHz,
+        //    también "band"/"bandMode"). Es la fuente que hay que usar para el estado de la radio.
+        // com.clw.radio.data es un comando de voz -> FMAM ( SpeechBroadcastReceiver ), NO estado.
+        // TA_START/STOP son avisos de tráfico.
+        "com.clw.fmamwidget.widget.action.DATA_CHANGED",
         "com.clw.radio.data", "android.intent.action.TA_START",
         "android.intent.action.TA_STOP", "com.clw.fmam.ACITON_NEXT_STATION",
         "com.clw.fmam.ACTION_PREV_STATION",
@@ -203,25 +208,33 @@ public class NowPlaying {
     private String radioFreq, radioPName;
 
     /**
-     * Avisos de la radio FM del equipo: com.clw.radio.data (frecuencia y RDS) y TA_START/TA_STOP.
+     * Avisos de la radio FM del equipo:
+     *   - com.clw.fmamwidget.widget.action.DATA_CHANGED (sticky): fuente real y continua de "freq".
+     *   - com.clw.radio.data: comando de voz hacia FMAM (compatibilidad).
+     *   - TA_START/TA_STOP: avisos de tráfico.
      * Devuelve true si el aviso era de radio. Nunca lanza: cualquier fallo de RDS deja la frecuencia.
      */
     private boolean handleRadio(String a, Bundle x) {
         boolean isData = "com.clw.radio.data".equals(a);
+        boolean isChanged = "com.clw.fmamwidget.widget.action.DATA_CHANGED".equals(a);
         boolean isTa = "android.intent.action.TA_START".equals(a)
                 || "android.intent.action.TA_STOP".equals(a);
-        if (!isData && !isTa) return false;
+        if (!isData && !isChanged && !isTa) return false;
         try {
-            if (isData) {
-                long khz = num(x, "current_frequency", "frequency", "freq");
-                if (khz > 1000000) khz /= 1000; // some builds report Hz
-                if (khz > 1000 && khz < 30000) {
-                    radioFreq = (khz / 100.0) + " FM";
+            if (isData || isChanged) {
+                // FMAM emite "freq" en centenas de MHz (RadioUtils.makeFrequencyString:
+                // DecimalFormat("#.00").format(freq/100.0f) => 10110 = "101.10" MHz).
+                // Rango FM 8700..10800; AM/LW/SW pueden venir en otras unidades => fallback.
+                long f = num(x, "freq", "current_frequency", "frequency");
+                if (f > 1000000) f /= 10000;       // Hz -> centenas de MHz (101100000 -> 10110)
+                if (f >= 500 && f <= 20000) {
+                    radioFreq = (f / 100.0) + " FM";   // 10110 -> "101.1 FM"
                 } else {
                     String fs = str(x, "frequency", "freq", "current_frequency");
                     if (fs != null && fs.length() <= 12) radioFreq = fs + (fs.contains("FM") ? "" : " FM");
                 }
                 // RDS: psname (station name) o radioText; cualquiera sirve como título.
+                // DATA_CHANGED no trae RDS; se conserva el último radioPName conocido.
                 String ps = str(x, "psname", "psName", "PSName", "radioText", "rdsPty", "name");
                 if (ps != null && ps.length() > 0) radioPName = ps;
             }
