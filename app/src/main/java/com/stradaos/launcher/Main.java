@@ -205,6 +205,9 @@ public class Main extends Activity {
         // select the built-in turn-by-turn map so the first-screen map card and navigation agree.
         // If the user later chooses an external app (e.g. AMap), that choice is preserved.
         if (!prefs.contains("nav_app")) prefs.edit().putString("nav_app", "internal").apply();
+        // 首屏地图卡来源：内置 mapsforge（默认，离线可用）或高德原生 widget（需高德已安装并绑定）。
+        if (!prefs.contains("map_card_source")) prefs.edit().putString("map_card_source", "internal").apply();
+        amapHost = new amapCardHost(this, prefs);
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -546,6 +549,7 @@ public class Main extends Activity {
         try { bt.disconnect(); } catch (Throwable ignored) { }
         try { unregisterReceiver(btConnReceiver); } catch (Throwable ignored) { }
         try { unregisterReceiver(voiceNavReceiver); } catch (Throwable ignored) { }
+        try { if (amapHost != null) amapHost.stop(); } catch (Throwable ignored) { }
         h.removeCallbacks(btTicker);
         h.removeCallbacks(aaWait);
         try { if (mediaWatcher != null) mediaWatcher.stop(); } catch (Throwable ignored) { }
@@ -562,6 +566,8 @@ public class Main extends Activity {
     protected void onResume() {
         super.onResume();
         if (videoCard != null) videoCard.onResume();
+        // 高德 widget 的更新广播只发给已 startListening 的宿主；从后台回来要重新接上。
+        try { if (amapHost != null && amapHost.isBound()) amapHost.start(); } catch (Throwable ignored) { }
         Obd.addListener(obdWatch);
         try { odoFromObd(); } catch (Throwable ignored) { }   // lo recorrido con el escáner mientras StradaOS estaba detrás
         if (homeFixing && SDK < 29) h.postDelayed(new Runnable() { public void run() { homeResult(); } }, 700);
@@ -1421,6 +1427,8 @@ public class Main extends Activity {
                 final double lat = Double.parseDouble(latS);
                 final double lon = Double.parseDouble(lonS);
                 String mode = prefs.getString("voiceNavMode", "card");
+                // 卡片来源是高德时，语音导航也走高德，和首屏画面/点击行为保持一致。
+                if ("amap".equals(prefs.getString("map_card_source", "internal"))) mode = "app";
                 if ("app".equals(mode)) {
                     Intent nav = new Intent(Intent.ACTION_VIEW, u);
                     nav.addCategory(Intent.CATEGORY_DEFAULT);
@@ -3080,6 +3088,9 @@ public class Main extends Activity {
     private CenterPager centerPager;
     /** Carbono: la caja del reproductor y el clima flotantes (se esconde en el video y al explorar el mapa). */
     private FrameLayout carbOvLive;
+    /** 高德原生 widget 托管（map_card_source=amap）；失败时 liveMap 继续工作。 */
+    private amapCardHost amapHost;
+    private View amapWidgetView;
 
     private void buildAaCard() {
         if (videoBig != null) { ((ViewGroup) videoBig.getParent()).removeView(videoBig); videoBig = null; videoHome = null; }
@@ -3128,6 +3139,24 @@ public class Main extends Activity {
             vp.addView(videoCard, new FrameLayout.LayoutParams(-1, -1));
             centerPager.addPage(vp);
             }
+        }
+        // 首屏地图卡来源：高德原生 widget 优先（map_card_source=amap），失败或未装高德自动回退内置 mapsforge。
+        // 高德位图广播限定发给 com.autonavi.amapauto，外部收不到；唯一路径是 AppWidgetHost 真正托管高德 widget，
+        // 高德检测到 widget 已添加后会主动把导航/巡航截图推进 widget_image。
+        amapWidgetView = null;
+        boolean amapWanted = "amap".equals(prefs.getString("map_card_source", "internal"));
+        if (amapWanted && prefs.getBoolean("map_live", true)) {
+            try { amapWidgetView = amapHost == null ? null : amapHost.attach(Math.round(mapW), Math.round(mapH)); }
+            catch (Throwable e) { amapWidgetView = null; }
+        }
+        if (amapWidgetView != null) {
+            // 高德 widget 自带地图画面与导航位图；停用内置地图，避免两套地图叠加。
+            liveMap = null;
+            seedLastLocation();
+            card.addView(amapWidgetView, amapCardHost.fill());
+            buildAaCardRest(card);
+            startCenterPager();
+            return;
         }
         // fondo decorativo mientras no hay GPS; encima, el mapa en vivo (Faro: sin dibujo de relleno, el área queda limpia)
         if (!(premium && Prem.faroFam())) card.addView(new MapView(this, s, 20 * s), new FrameLayout.LayoutParams(-1, -1));
@@ -3233,7 +3262,7 @@ public class Main extends Activity {
         goBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { openNavSearch(); }
         });
-        if (!prefs.getBoolean("map_live", true) || !"internal".equals(prefs.getString("nav_app", null))) goBtn.setVisibility(View.GONE);
+        if (amapWidgetView != null || !prefs.getBoolean("map_live", true) || !"internal".equals(prefs.getString("nav_app", null))) goBtn.setVisibility(View.GONE);
         navSearchBtn = goBtn;
         mapTagBox = topRow;
         placeWrap(card, topRow, 16, 16);
@@ -5466,8 +5495,7 @@ public class Main extends Activity {
         float pw = Math.min(250, Math.max(140, mapW - 12 - 12 - 40 - 12));
         place(box, pill, 12, 12, pw, 40);
         pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            if (liveMap == null || !liveMap.hasFix()) { fixGps(); return; }
-            if ("internal".equals(prefs.getString("nav_app", null))) openNavSearch(); else openNavApp();
+            activateNav();
         }});
         pill.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { pickFor("nav_app", "Navegación"); return true; } });
         // centrar + acercar / alejar
@@ -5840,8 +5868,7 @@ public class Main extends Activity {
         place(box, blk, 12, 12, bw, 52);
         cdMapShift.add(blk);
         blk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            if (liveMap == null || !liveMap.hasFix()) { fixGps(); return; }
-            if ("internal".equals(prefs.getString("nav_app", null))) openNavSearch(); else openNavApp();
+            activateNav();
         }});
         blk.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { pickFor("nav_app", "Navegación"); return true; } });
         int btnBg = LIGHT ? 0xF2FFFFFF : 0xEB1C1D21;
@@ -6792,8 +6819,7 @@ public class Main extends Activity {
         float bw = Math.max(170, Math.min(300, mapW - 2 * mapH * 0.62f));
         place(box, blk, (mapW - bw) / 2, 12, bw, 48);
         blk.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            if (liveMap == null || !liveMap.hasFix()) { fixGps(); return; }
-            if ("internal".equals(prefs.getString("nav_app", null))) openNavSearch(); else openNavApp();
+            activateNav();
         }});
         blk.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { pickFor("nav_app", "Navegación"); return true; } });
         int btnBg = LIGHT ? 0xF2FFFFFF : 0xEB1B1C22;
@@ -8573,6 +8599,19 @@ public class Main extends Activity {
         if (p != null && launchPkg(p)) return;
         toast("Elige tu app de música");
         pickFor("music_app", "Música", null);
+    }
+
+    /** 地图卡点击导航：卡片来源是高德时直接拉起高德，否则按原来的 nav_app 选择。 */
+    private void activateNav() {
+        if (amapWidgetView != null && amapHost != null && amapHost.isBound()) {
+            Intent nav = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("androidauto://navi?poiname="));
+            nav.addCategory(Intent.CATEGORY_DEFAULT);
+            nav.setPackage(amapCardHost.AMAP_PKG);
+            nav.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { startActivity(nav); return; } catch (Throwable ignored) { }
+        }
+        if (liveMap == null || !liveMap.hasFix()) { fixGps(); return; }
+        if ("internal".equals(prefs.getString("nav_app", null))) openNavSearch(); else openNavApp();
     }
 
     /** App de navegación elegida; si se elige integrada en el mapa, abre búsqueda/menú interno. */
@@ -10608,6 +10647,11 @@ public class Main extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == amapCardHost.REQ_BIND) {
+            if (amapHost != null && amapHost.onBindResult(req, res)) rebuild();
+            else toast("未授权高德地图卡，继续使用内置地图");
+            return;
+        }
         if (req == REQ_HOME) { homeResult(); return; }
         if (req == REQ_BTEXP_CREATE) {
             if (res == RESULT_OK && data != null && data.getData() != null) btExportDocument(data.getData());
@@ -12343,6 +12387,16 @@ public class Main extends Activity {
         toggle(ml, "Mapa en vivo", "Apágalo si la pantalla va lenta: queda un mapa de adorno y el velocímetro sigue funcionando", prefs.getBoolean("map_live", true), new IntCb() { public void on(int i) {
             prefs.edit().putBoolean("map_live", i == 1).apply(); rebuild(); showSettings(settingsCat);
         }});
+        // 首屏地图卡来源：内置离线地图（mapsforge）或高德原生 widget（需已装高德车机版 9.1.0）。
+        segmented(ml, "地图卡来源", "内置：离线地图自动导航；高德：卡片显示高德地图并联动高德导航",
+            new String[]{"内置地图", "高德地图"}, "amap".equals(prefs.getString("map_card_source", "internal")) ? 1 : 0,
+            new IntCb() { public void on(int i) {
+                prefs.edit().putString("map_card_source", i == 1 ? "amap" : "internal").apply();
+                if (i == 1) prefs.edit().putString("voiceNavMode", "app").apply();
+                rebuild();
+                if (i == 1 && amapHost != null && !amapHost.isBound() && amapHost.installed()) amapHost.requestBind();
+                showSettings(settingsCat);
+            }});
         row(nv, "App de navegación preferida", "Se abre con el botón del mapa (Waze, Maps, OsmAnd… o integrada en el mapa)", autoLabel("nav_app", NAV_PKGS, "Toca para elegir"),
             new Runnable() { public void run() { pickFor("nav_app", "Navegación"); } });
         segmented(nv, "语音导航", "说“导航去……”时：地图卡片（StradaOS 本地算路线）或打开高德",
