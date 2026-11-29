@@ -207,6 +207,10 @@ public class Main extends Activity {
         if (!prefs.contains("nav_app")) prefs.edit().putString("nav_app", "internal").apply();
         // 首屏地图卡来源：内置 mapsforge（默认，离线可用）或高德原生 widget（需高德已安装并绑定）。
         if (!prefs.contains("map_card_source")) prefs.edit().putString("map_card_source", "internal").apply();
+        // V13: 无论首屏用高德 widget 还是内置地图，启动即加载本地 .map。
+        // 之前 loadFile 只在 LiveMapView 构造器里调，高德模式下 liveMap=null 构造器不执行 →
+        // fileMap 永远为 null → 无人区断网后离线算路全失效（先开导航靠缓存能走，断开重开就失败）。
+        try { LiveMapView.loadFile(this); } catch (Throwable ignored) { }
         amapHost = new amapCardHost(this, prefs);
         amapHost.setActions(new amapCardHost.CardActions() {
             public void onSearch() { showAmapSearch(); }
@@ -1330,7 +1334,7 @@ public class Main extends Activity {
      */
     private float speedFix(float v) {
         if (v < 1) return v;
-        String o = prefs.getString("speed_offset", "0").trim();
+        String o = prefs.getString("speed_offset", "+3").trim();
         try {
             if (o.endsWith("%")) v *= 1f + Float.parseFloat(o.substring(0, o.length() - 1).replace("+", "")) / 100f;
             else v += Float.parseFloat(o.replace("+", ""));
@@ -1504,7 +1508,8 @@ public class Main extends Activity {
         noDock = "none".equals(dm);   // 2.19 (MIGSGx #12): sin barra; el botón Apps va arriba junto al engranaje
         dockCount = Math.max(4, Math.min(10, prefs.getInt("dock_count", 7)));
         int fs = prefs.getInt("font_size", 1);
-        FONT = fs == 0 ? 0.9f : fs == 2 ? 1.12f : fs == 3 ? 1.25f : 1f;
+        // V13: 以旧 XL(1.25) 作为新 S 基准，其余档位按原比例(0.9:1:1.12:1.25)等比放大 1.389 倍。
+        FONT = fs == 0 ? 1.25f : fs == 2 ? 1.56f : fs == 3 ? 1.74f : 1.39f;
         playerLeft = "left".equals(prefs.getString("player_side", "right"));
         showCar = prefs.getBoolean("show_car", true);
         showMap = true;   // «ocultar el mapa» del PR #35 queda para más adelante
@@ -3292,7 +3297,7 @@ public class Main extends Activity {
     }
 
     private TextView audioVolButton(String label, final int dir) {
-        TextView b = tv(label, 14, TEXT, true);
+        TextView b = tv(label, 18, TEXT, true);   // V13: 音量键放大（原 14）
         b.setGravity(Gravity.CENTER);
         b.setBackground(round(BTN, 8));
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cardsVolume(dir); } });
@@ -3300,7 +3305,7 @@ public class Main extends Activity {
     }
 
     private TextView audioMuteButton(String label, final boolean mute) {
-        TextView b = tv(label, 12, TEXT, true);
+        TextView b = tv(label, 15, TEXT, true);   // V13: 静音/恢复放大（原 12）
         b.setGravity(Gravity.CENTER);
         b.setBackground(round(BTN, 8));
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setAudioMuted(mute); } });
@@ -4117,7 +4122,12 @@ public class Main extends Activity {
         if (!prefs.getBoolean("map_live", true)) mapTagTv.setText(I18n.t("Mapa en vivo apagado"));
         else if (!live && st == 1) mapTagTv.setText(I18n.t("Sin permiso de ubicación · toca aquí"));
         else if (!live && st == 2) mapTagTv.setText(I18n.t("Ubicación apagada · toca aquí"));
-        else if (liveMap == null || !liveMap.hasFix())
+        else if (liveMap == null) {
+            // V13: 高德 widget 卡片模式下不创建 liveMap（buildAaCard 直接 return），
+            // 此时 GPS 状态必须看真实定位回调 lastFix，不能因为 liveMap 为空就误报「正在搜索」。
+            mapTagTv.setText(I18n.t(live ? "Mapa en vivo" : (gpsStartAt > 0 && SystemClock.elapsedRealtime() - gpsStartAt > 180000 ? "Sin señal GPS · toca aquí" : "Buscando GPS…")));
+        }
+        else if (!liveMap.hasFix())
             mapTagTv.setText(I18n.t(gpsStartAt > 0 && SystemClock.elapsedRealtime() - gpsStartAt > 180000 ? "Sin señal GPS · toca aquí" : "Buscando GPS…"));
         else if (liveMap.usingFile()) mapTagTv.setText(I18n.t(live ? "Mapa sin conexión" : "Sin señal GPS · mapa sin conexión"));
         else if (liveMap.offline()) mapTagTv.setText(I18n.t(live ? "En vivo · sin internet" : "Sin señal GPS ni internet"));
@@ -4226,20 +4236,21 @@ public class Main extends Activity {
         sourceTv.setGravity(Gravity.RIGHT);
         sourceTv.setSingleLine(true);
         sourceTv.setPadding(0, 0, (int) (4 * s), 0);   // la última letra en negrita se recortaba en Android 11
-        place(card, sourceTv, 204, 14, audW - 222, 18);   // 给音量条留位；「BLUETOOTH」仍不会被裁切
+        place(card, sourceTv, 232, 14, audW - 250, 18);   // 给加宽后的音量条留位；「BLUETOOTH」仍不会被裁切
         LinearLayout vol = new LinearLayout(this);
         vol.setOrientation(LinearLayout.HORIZONTAL);
         vol.setGravity(Gravity.CENTER_VERTICAL);
         vol.setBackground(round((CARD & 0x00FFFFFF) | 0x33000000, 9));
         TextView vdn = audioVolButton("−", -1), vup = audioVolButton("＋", 1);
-        audioVolTv = tv("", 11, MUTED, true);
+        audioVolTv = tv("", 14, MUTED, true);   // V13: 百分比放大（原 11）
         audioVolTv.setGravity(Gravity.CENTER);
-        vol.addView(vdn, new LinearLayout.LayoutParams((int) (24 * s), (int) (24 * s)));
-        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (38 * s), (int) (24 * s)));
-        vol.addView(vup, new LinearLayout.LayoutParams((int) (24 * s), (int) (24 * s)));
-        vol.addView(audioMuteButton("静音", true), new LinearLayout.LayoutParams((int) (42 * s), (int) (24 * s)));
-        vol.addView(audioMuteButton("恢复", false), new LinearLayout.LayoutParams((int) (42 * s), (int) (24 * s)));
-        place(card, vol, 14, 10, 182, 24);
+        // V13: 整行加高到 30px、加宽到 210px，配合放大后的字号（原 24/182）
+        vol.addView(vdn, new LinearLayout.LayoutParams((int) (26 * s), (int) (30 * s)));
+        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (46 * s), (int) (30 * s)));
+        vol.addView(vup, new LinearLayout.LayoutParams((int) (26 * s), (int) (30 * s)));
+        vol.addView(audioMuteButton("静音", true), new LinearLayout.LayoutParams((int) (52 * s), (int) (30 * s)));
+        vol.addView(audioMuteButton("恢复", false), new LinearLayout.LayoutParams((int) (52 * s), (int) (30 * s)));
+        place(card, vol, 14, 8, 210, 30);
         audioVolRow = vol;
         updateCardsVol();
         playerArt = new PlayerArt(this, s, asset("ic/music_note.png"));
@@ -4255,7 +4266,7 @@ public class Main extends Activity {
             place(card, playerArt, 14, 14, A, A);
             card.removeView(audioLbl);
             card.removeView(sourceTv);
-            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 30, 182, 24);
+            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 34, 210, 30);
             sourceTv.setGravity(Gravity.LEFT);
             place(card, sourceTv, tx, 22, tw, 18);
             trackTv = tv("Nada sonando", 20, TEXT, true);
@@ -9269,6 +9280,16 @@ public class Main extends Activity {
         Nav.announceStart(this, r);
         LiveMapView.headingUp = true;
         updateNavHud();
+        // V13: 高德卡片模式下导航开始时自动缩小 widget 视野（截图反馈导航态放大过大）。
+        // 高德导航态可能锁定缩放，故延迟连发两次作为 best-effort；不影响内置地图导航。
+        if ("amap".equals(prefs.getString("map_card_source", "internal"))) {
+            h.postDelayed(new Runnable() { public void run() {
+                carCommand.amapAction(Main.this, "zoom_out");
+            }}, 600);
+            h.postDelayed(new Runnable() { public void run() {
+                carCommand.amapAction(Main.this, "zoom_out");
+            }}, 1400);
+        }
         // si se estaba explorando el mapa o tenía zoom a mano (p. ej. alejado para el toque largo), la guía arranca
         // mirando al carro con el zoom según la velocidad: primero se ve la ruta un momento y luego vuelve a «Seguir»,
         // deslizándose (si la ruta sigue activa)
@@ -12038,7 +12059,7 @@ public class Main extends Activity {
         for (int i = 0; i < offLbl.length; i++)
             offLbl[i] = i == 0 ? I18n.t("Ninguna") : SPEED_OFFSETS[i].endsWith("%") ? SPEED_OFFSETS[i].replace("%", " %") : SPEED_OFFSETS[i] + unitLbl;
         choice(un, "Corrección del velocímetro", "Suma o resta a la velocidad del GPS para que coincida con el tablero de tu carro",
-            offLbl, Math.max(0, java.util.Arrays.asList(SPEED_OFFSETS).indexOf(prefs.getString("speed_offset", "0"))), new IntCb() { public void on(int i) {
+            offLbl, Math.max(0, java.util.Arrays.asList(SPEED_OFFSETS).indexOf(prefs.getString("speed_offset", "+3"))), new IntCb() { public void on(int i) {
                 prefs.edit().putString("speed_offset", SPEED_OFFSETS[i]).apply(); rebuild(); showSettings(settingsCat);
             }});
         // Equipo: marca de la pantalla. Automático detecta FYT (com.syu.ms); con FYT se ofrecen las luces y los datos del carro
@@ -12564,6 +12585,9 @@ public class Main extends Activity {
             edit("city_manual", "Ciudad (vacío = automática por GPS)", ""));
         LinearLayout mo = section(body, "Mapa");
         LinearLayout ml = mo, nv = mo;
+        // V13: 首屏用高德卡片时，隐藏只作用于内置 mapsforge 画面的设置项（朝向/车标/亮度），
+        // 避免用户困惑；但离线地图与规划设置保留——那是无网络兜底方案的核心。
+        final boolean amapCard = "amap".equals(prefs.getString("map_card_source", "internal"));
         final boolean vid = "both".equals(prefs.getString("center_card", "map"));
         segmented(mo, "En la tarjeta del centro", "Mapa y video: desliza la tarjeta para pasar del mapa a los videos de la memoria y las USB", new String[]{"Mapa", "Mapa y video"}, vid ? 1 : 0,
             new IntCb() { public void on(int i) {
@@ -12581,20 +12605,24 @@ public class Main extends Activity {
                     prefs.edit().putString("video_moving", i == 1 ? "cover" : "ask").apply(); showSettings(settingsCat); }});
             row(mo, "Diagnóstico del video", "Formato de cada video y lo que decodifica la pantalla", null, new Runnable() { public void run() { showVideoDiag(); } });
         }
-        segmented(mo, "El mapa apunta", "Según tu dirección: gira con el carro mientras te mueves", new String[]{"Norte arriba", "Según tu dirección"},
-            prefs.getBoolean("map_heading", false) ? 1 : 0, new IntCb() { public void on(int i) {
-                prefs.edit().putBoolean("map_heading", i == 1).apply(); LiveMapView.headingUp = i == 1;
-                if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
+        if (!amapCard) {
+            segmented(mo, "El mapa apunta", "Según tu dirección: gira con el carro mientras te mueves", new String[]{"Norte arriba", "Según tu dirección"},
+                prefs.getBoolean("map_heading", false) ? 1 : 0, new IntCb() { public void on(int i) {
+                    prefs.edit().putBoolean("map_heading", i == 1).apply(); LiveMapView.headingUp = i == 1;
+                    if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
+                }});
+            // #68: «Abajo» deja ver más camino por delante al navegar con el mapa según la dirección (Centro = como siempre)
+            segmented(mo, "Posición del carro", "Abajo: al navegar ves más camino por delante (con el mapa según tu dirección)",
+                new String[]{"Centro", "Abajo"}, prefs.getInt("map_car_pos", 0) == 1 ? 1 : 0, new IntCb() { public void on(int i) {
+                    prefs.edit().putInt("map_car_pos", i).apply(); LiveMapView.carLow = i == 1;
+                    if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
+                }});
+        }
+        if (!amapCard) {
+            toggle(ml, "Mapa en vivo", "Apágalo si la pantalla va lenta: queda un mapa de adorno y el velocímetro sigue funcionando", prefs.getBoolean("map_live", true), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("map_live", i == 1).apply(); rebuild(); showSettings(settingsCat);
             }});
-        // #68: «Abajo» deja ver más camino por delante al navegar con el mapa según la dirección (Centro = como siempre)
-        segmented(mo, "Posición del carro", "Abajo: al navegar ves más camino por delante (con el mapa según tu dirección)",
-            new String[]{"Centro", "Abajo"}, prefs.getInt("map_car_pos", 0) == 1 ? 1 : 0, new IntCb() { public void on(int i) {
-                prefs.edit().putInt("map_car_pos", i).apply(); LiveMapView.carLow = i == 1;
-                if (liveMap != null) liveMap.invalidate(); showSettings(settingsCat);
-            }});
-        toggle(ml, "Mapa en vivo", "Apágalo si la pantalla va lenta: queda un mapa de adorno y el velocímetro sigue funcionando", prefs.getBoolean("map_live", true), new IntCb() { public void on(int i) {
-            prefs.edit().putBoolean("map_live", i == 1).apply(); rebuild(); showSettings(settingsCat);
-        }});
+        }
         // 首屏地图卡来源：内置离线地图（mapsforge）或高德原生 widget（需已装高德车机版 9.1.0）。
         segmented(ml, "地图卡来源", "内置：离线地图自动导航；高德：卡片显示高德地图并联动高德导航",
             new String[]{"内置地图", "高德地图"}, "amap".equals(prefs.getString("map_card_source", "internal")) ? 1 : 0,
@@ -12629,9 +12657,11 @@ public class Main extends Activity {
                 edit("tomtom_key", "Clave API gratis de TomTom", ""));
         }
         LinearLayout m = mo;
-        segmented(m, "Brillo del mapa", "Solo en modo oscuro", new String[]{"Bajo", "Medio", "Alto"}, prefs.getInt("map_bright", 1), new IntCb() { public void on(int i) {
-            prefs.edit().putInt("map_bright", i).apply(); rebuild();
-        }});
+        if (!amapCard) {
+            segmented(m, "Brillo del mapa", "Solo en modo oscuro", new String[]{"Bajo", "Medio", "Alto"}, prefs.getInt("map_bright", 1), new IntCb() { public void on(int i) {
+                prefs.edit().putInt("map_bright", i).apply(); rebuild();
+            }});
+        }
         if (navIn) {
             LinearLayout nvp = section(body, "Navegación");
             toggle(nvp, "Evitar peajes", "Intenta evitar vías de peaje al calcular la ruta", prefs.getBoolean("nav_avoid_tolls", false), new IntCb() { public void on(int i) {
