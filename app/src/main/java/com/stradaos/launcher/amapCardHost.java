@@ -101,22 +101,14 @@ final class amapCardHost {
         ensureHost();
         int id = host.allocateAppWidgetId();
         widgetId = id;
-        // 关键：必须先调用 bindAppWidgetIdIfAllowed(id, provider)。即使它因缺 BIND_APPWIDGET
-        // 返回 false，系统也会记录「这个 id 想绑到这个 provider」的待授权请求；
-        // 否则授权界面 AllowBindAppWidgetActivity 不知道要绑谁，点了「创建」也不会真正绑定。
-        AppWidgetManager mgr = AppWidgetManager.getInstance(act);
-        if (mgr != null) {
-            for (ComponentName cn : new ComponentName[]{PROVIDER_BIG, PROVIDER_SMALL}) {
-                try { mgr.bindAppWidgetIdIfAllowed(id, cn); } catch (Throwable ignored) { }
-                break;
-            }
-        }
-        // 系统授权界面不向调用方返回 onActivityResult，先把 id 落盘：
         // 授权成功后该 id 指向高德 widget，attach()/tryAdopt() 用 getAppWidgetInfo 校验即可。
         prefs.edit().putInt(PREF_ID, id).apply();
         // ACTION_BIND_APPWIDGET 是框架隐藏常量，公开 API 未暴露，直接用官方字符串值。
+        // 关键：必须同时带 EXTRA_APPWIDGET_PROVIDER，否则 AllowBindAppWidgetActivity 对话框
+        // 里「微件」为空，点「创建」也不会真正绑定（Android 12 实测确认）。
         Intent i = new Intent("android.appwidget.action.APPWIDGET_BIND");
         i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
+        i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, PROVIDER_BIG);
         try {
             act.startActivityForResult(i, REQ_BIND);
             return true;
