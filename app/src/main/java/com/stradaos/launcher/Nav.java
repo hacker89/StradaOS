@@ -797,6 +797,15 @@ public class Nav {
                 String fallbackErr = err != null ? err : I18n.t("No se encontró ruta");
                 if (fr == null && offlineMode && LiveMapView.fileMap == null) {
                     fallbackErr = I18n.t("Para rutas largas o sin mapa local hace falta internet");
+                } else if (fr == null && offlineMode && LiveMapView.fileMap != null) {
+                    // P2⑤：离线算路失败且目标直线距离超过配置半径 → 明确提示去设置里调大，
+                    // 而不是让用户对着笼统的"没找到路线"猜。A* 本身仍在后台线程里跑（见上 new Thread）。
+                    double legKm = OfflineMap.distM(lat1, lon1, dest.lat, dest.lon) / 1000.0;
+                    if (legKm > offlineRadiusKm) {
+                        fallbackErr = I18n.t("Distancia fuera del radio sin conexión (")
+                                + Math.round(legKm) + " km > " + offlineRadiusKm
+                                + I18n.t(" km). Aumenta el radio sin conexión en Ajustes.");
+                    }
                 }
                 final String fe = fr == null ? fallbackErr : null;
                 UI.post(new Runnable() {
