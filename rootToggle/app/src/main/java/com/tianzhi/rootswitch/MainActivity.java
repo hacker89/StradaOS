@@ -158,4 +158,15 @@ public class MainActivity extends Activity {
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
+
+    /** 开机自动关：收到 BOOT_COMPLETED 删除开关文件（默认关）。 */
+    public static class BootReceiver extends android.content.BroadcastReceiver {
+        @Override
+        public void onReceive(android.content.Context ctx, android.content.Intent intent) {
+            try {
+                File f = new File(ctx.getFilesDir(), SWITCH_FILE);
+                if (f.isFile()) f.delete();
+            } catch (Throwable ignored) { }
+        }
+    }
 }
