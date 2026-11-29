@@ -59,6 +59,11 @@ public class NowPlaying {
         "com.ts.bt.music.info", "com.fyt.bt.music.id3",
         "com.autochips.bluetooth.MUSIC_INFO", "com.autochips.bt.music.id3",
         "com.nwd.action.ACTION_BT_MUSIC_ID3",
+        // Radio FM de la unidad (Clinkway com.clw.fmam, verificado en este equipo AC8227):
+        // com.clw.radio.data lleva frequency/psname; TA_START/STOP son avisos de tráfico.
+        "com.clw.radio.data", "android.intent.action.TA_START",
+        "android.intent.action.TA_STOP", "com.clw.fmam.ACITON_NEXT_STATION",
+        "com.clw.fmam.ACTION_PREV_STATION",
     };
 
     // ── Bluetooth de esta pantalla (Autochips AC8227 / apps Clinkway "com.clw") ──
@@ -188,7 +193,52 @@ public class NowPlaying {
             emit(t);
             return true;
         }
+        // ── Radio FM de la unidad (com.clw.fmam). Frecuencia + RDS (psname/radioText).
+        //    Si RDS no aparece o no es legible, se muestra solo la frecuencia (fallback). ──
+        if (handleRadio(a, x)) return true;
         return false;
+    }
+
+    /** Última frecuencia/ RDS vistos, para rellenar los avisos TA que no traen datos. */
+    private String radioFreq, radioPName;
+
+    /**
+     * Avisos de la radio FM del equipo: com.clw.radio.data (frecuencia y RDS) y TA_START/TA_STOP.
+     * Devuelve true si el aviso era de radio. Nunca lanza: cualquier fallo de RDS deja la frecuencia.
+     */
+    private boolean handleRadio(String a, Bundle x) {
+        boolean isData = "com.clw.radio.data".equals(a);
+        boolean isTa = "android.intent.action.TA_START".equals(a)
+                || "android.intent.action.TA_STOP".equals(a);
+        if (!isData && !isTa) return false;
+        try {
+            if (isData) {
+                long khz = num(x, "current_frequency", "frequency", "freq");
+                if (khz > 1000000) khz /= 1000; // some builds report Hz
+                if (khz > 1000 && khz < 30000) {
+                    radioFreq = (khz / 100.0) + " FM";
+                } else {
+                    String fs = str(x, "frequency", "freq", "current_frequency");
+                    if (fs != null && fs.length() <= 12) radioFreq = fs + (fs.contains("FM") ? "" : " FM");
+                }
+                // RDS: psname (station name) o radioText; cualquiera sirve como título.
+                String ps = str(x, "psname", "psName", "PSName", "radioText", "rdsPty", "name");
+                if (ps != null && ps.length() > 0) radioPName = ps;
+            }
+            Track t = new Track();
+            t.origin = "unit";
+            t.source = "Radio";
+            t.playing = Boolean.TRUE;
+            if (radioFreq != null) t.title = radioFreq;
+            if (radioPName != null) t.artist = radioPName;
+            if (isTa) {
+                t.title = "FM · TA" + (radioFreq != null ? " " + radioFreq : "");
+                t.album = "android.intent.action.TA_START".equals(a) ? "Tráfico" : null;
+            }
+            if (t.title == null) return true;
+            emit(t);
+        } catch (Throwable ignored) { }
+        return true;
     }
 
     // ── Bluetooth del sistema (AVRCP de Android 5+): para el diagnóstico ──
