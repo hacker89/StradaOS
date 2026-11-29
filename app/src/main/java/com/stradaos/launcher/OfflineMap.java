@@ -1390,12 +1390,20 @@ public class OfflineMap {
     }
 
     RawRoute routeOffline(double la1, double lo1, double la2, double lo2, boolean avoidTolls, boolean avoidHighways) {
+        return routeOffline(la1, lo1, la2, lo2, avoidTolls, avoidHighways, 65000);
+    }
+
+    /** maxDistM 由设置 nav_offline_radius_km 传入，默认 200km；无人区可手动调大。 */
+    RawRoute routeOffline(double la1, double lo1, double la2, double lo2, boolean avoidTolls,
+                          boolean avoidHighways, int maxDistM) {
         if (subs == null || subs.length == 0 || !contains(la1, lo1) || !contains(la2, lo2)) return null;
-        if (distM(la1, lo1, la2, lo2) > 65000) return null;
+        int limit = maxDistM > 0 ? maxDistM : 65000;
+        if (distM(la1, lo1, la2, lo2) > limit) return null;
         Sub detail = subs[zMax];
         if (detail == null) return null;
         try {
-            double pad = Math.max(0.035, distM(la1, lo1, la2, lo2) / 111320.0 * 0.35);
+            // 距离越大走廊越宽，但限制 pad 防止无人区超大半径时 A* 图爆内存。
+            double pad = Math.min(1.2, Math.max(0.035, distM(la1, lo1, la2, lo2) / 111320.0 * 0.35));
             int c0 = (int) (tileX(Math.min(lo1, lo2) - pad, detail.base) - detail.left);
             int c1 = (int) (tileX(Math.max(lo1, lo2) + pad, detail.base) - detail.left);
             int r0 = (int) (tileY(Math.max(la1, la2) + pad, detail.base) - detail.top);
