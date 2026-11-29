@@ -56,8 +56,24 @@ final class amapCardHost {
     private int widgetId = -1;
     private boolean bound = false;
     private CardActions actions;
+    private Resources amapRes;
 
     void setActions(CardActions a) { actions = a; }
+
+    /**
+     * 关键：act.getResources().getIdentifier(name, "id", "com.autonavi.amapauto")
+     * 对外部 APK 返回 0（资源表不属于我们）。必须用高德的 package context 取资源 id。
+     */
+    private Resources amapResources() {
+        if (amapRes == null) {
+            try {
+                amapRes = act.createPackageContext(AMAP_PKG, 0).getResources();
+            } catch (Throwable e) {
+                amapRes = act.getResources();
+            }
+        }
+        return amapRes;
+    }
 
     amapCardHost(Activity a, SharedPreferences p) {
         act = a;
@@ -232,7 +248,7 @@ final class amapCardHost {
     }
 
     private int hitId(MotionEvent e) {
-        Resources r = act.getResources();
+        Resources r = amapResources();
         if (inside(r, e, "widget_set_destination_container")) return 1;
         if (inside(r, e, "park_container")) return 2;
         if (inside(r, e, "oil_container")) return 3;
