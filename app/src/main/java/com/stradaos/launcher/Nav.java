@@ -149,6 +149,8 @@ public class Nav {
     private static TextToSpeech tts;
     private static boolean ttsReady;
     private static String ttsLang;
+    /** V13: 车机自带讯飞中文引擎 com.clinkway.tts；记录本次初始化是否已尝试过它，避免回退时再次绑定形成递归。 */
+    private static boolean ttsTriedClw;
     private static AudioManager duckAm;
     private static boolean hasAudioFocus;
     private static int speakSeq;
@@ -2413,6 +2415,50 @@ public class Nav {
         hasAudioFocus = false;
     }
 
+    /** V13: 车机自带离线中文引擎 com.clinkway.tts（讯飞内核 + /TTS/Resource.irf）。
+     *  先显式绑定它，onInit 失败再回退系统默认引擎；ttsTriedClw 防止回退时重复绑定。 */
+    private static void createTts(Context app, TextToSpeech.OnInitListener listener, boolean preferClw) {
+        try {
+            if (preferClw && Build.VERSION.SDK_INT >= 14) {
+                tts = new TextToSpeech(app, listener, "com.clinkway.tts");
+                ttsTriedClw = true;
+            } else {
+                tts = new TextToSpeech(app, listener);
+                ttsTriedClw = false;
+            }
+        } catch (Throwable e) {
+            try { tts = new TextToSpeech(app, listener); } catch (Throwable ignored) { tts = null; }
+            ttsTriedClw = false;
+        }
+    }
+
+    /** V13: 给当前引擎挑可用语言。车机引擎以中文为主，界面语言不支持时回退 zh_CN 再回退语言码。 */
+    private static void pickTtsLanguage(TextToSpeech engine) {
+        if (engine == null) return;
+        try {
+            int res = engine.setLanguage(I18n.loc);
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                res = engine.setLanguage(Locale.SIMPLIFIED_CHINESE);
+            }
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(new Locale(I18n.lang));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void installNavUtteranceListener() {
+        if (tts == null) return;
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            public void onStart(String utteranceId) { }
+            public void onDone(String utteranceId) {
+                if (utteranceId != null && utteranceId.equals(curUttId)) UI.post(ABANDON_FOCUS);
+            }
+            public void onError(String utteranceId) {
+                if (utteranceId != null && utteranceId.equals(curUttId)) UI.post(ABANDON_FOCUS);
+            }
+        });
+    }
+
     public static void speakRaw(final Context c, final String text) {
         if (c == null || text == null || text.length() == 0) return;
         if (!c.getSharedPreferences("launcher", 0).getBoolean("nav_voice", true)) return;
@@ -2421,39 +2467,71 @@ public class Nav {
             if (tts == null || !I18n.lang.equals(ttsLang)) {
                 shutdownTts();
                 ttsLang = I18n.lang;
-                tts = new TextToSpeech(app, new TextToSpeech.OnInitListener() {
+                final TextToSpeech.OnInitListener listener = new TextToSpeech.OnInitListener() {
                     public void onInit(final int status) {
+                        if (status != TextToSpeech.SUCCESS) {
+                            // 讯飞引擎绑不上（机型差异/被禁用）→ 关掉失败实例，回退默认引擎一次
+                            if (ttsTriedClw) {
+                                TextToSpeech bad = tts;
+                                tts = null;
+                                ttsReady = false;
+                                if (bad != null) try { bad.shutdown(); } catch (Throwable ignored) { }
+                                createTts(app, this, false);
+                            }
+                            return;
+                        }
                         Runnable initTask = new Runnable() {
                             public void run() {
-                                if (status == TextToSpeech.SUCCESS && tts != null) {
-                                    try {
-                                        int res = tts.setLanguage(I18n.loc);
-                                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                                            tts.setLanguage(new Locale(I18n.lang));
-                                        }
-                                        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                                            public void onStart(String utteranceId) { }
-                                            public void onDone(String utteranceId) {
-                                                if (utteranceId != null && utteranceId.equals(curUttId)) UI.post(ABANDON_FOCUS);
-                                            }
-                                            public void onError(String utteranceId) {
-                                                if (utteranceId != null && utteranceId.equals(curUttId)) UI.post(ABANDON_FOCUS);
-                                            }
-                                        });
-                                    } catch (Throwable ignored) { }
-                                    ttsReady = true;
-                                    doSpeak(app, text);
-                                }
+                                if (tts == null) return;
+                                pickTtsLanguage(tts);
+                                installNavUtteranceListener();
+                                ttsReady = true;
+                                doSpeak(app, text);
                             }
                         };
-                        if (tts != null) initTask.run();
-                        else UI.post(initTask);
+                        UI.post(initTask);
                     }
-                });
+                };
+                createTts(app, listener, true);
             } else if (ttsReady) {
                 doSpeak(app, text);
             }
         } catch (Throwable ignored) { }
+    }
+
+    /** V13 语音测试：用独立实例播一句固定中文，toast 报出实际引擎与中文支持情况；不受 nav_voice 开关影响。 */
+    public static void speakTest(final Context c) {
+        if (c == null) return;
+        final Context app = c.getApplicationContext();
+        final TextToSpeech[] probe = new TextToSpeech[1];
+        try {
+            probe[0] = new TextToSpeech(app, new TextToSpeech.OnInitListener() {
+                public void onInit(int status) {
+                    if (status != TextToSpeech.SUCCESS || probe[0] == null) {
+                        sayTestToast(app, "TTS 引擎初始化失败（未找到可用引擎）");
+                        return;
+                    }
+                    final TextToSpeech t = probe[0];
+                    int res = t.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                    final boolean zhOk = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;
+                    String msg = "引擎 com.clinkway.tts · 中文" + (zhOk ? "可用" : "不支持");
+                    sayTestToast(app, msg + "（正在播报测试音）");
+                    HashMap<String, String> p = new HashMap<String, String>(2);
+                    p.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "stradaos_voice_test");
+                    p.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(AudioManager.STREAM_MUSIC));
+                    t.speak("语音测试，导航播报正常", TextToSpeech.QUEUE_FLUSH, p);
+                    UI.postDelayed(new Runnable() { public void run() {
+                        try { t.stop(); t.shutdown(); } catch (Throwable ignored) { }
+                    }}, 6000);
+                }
+            }, "com.clinkway.tts");
+        } catch (Throwable e) {
+            sayTestToast(app, "TTS 测试失败：" + String.valueOf(e.getMessage()));
+        }
+    }
+
+    private static void sayTestToast(Context c, String msg) {
+        try { android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { }
     }
 
     @SuppressWarnings("deprecation")
@@ -2480,6 +2558,7 @@ public class Nav {
 
     public static void shutdownTts() {
         ttsReady = false;
+        ttsTriedClw = false;
         abandonNavFocus();
         if (tts != null) {
             try { tts.stop(); tts.shutdown(); } catch (Throwable ignored) { }
