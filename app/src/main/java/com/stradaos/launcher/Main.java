@@ -208,6 +208,12 @@ public class Main extends Activity {
         // 首屏地图卡来源：内置 mapsforge（默认，离线可用）或高德原生 widget（需高德已安装并绑定）。
         if (!prefs.contains("map_card_source")) prefs.edit().putString("map_card_source", "internal").apply();
         amapHost = new amapCardHost(this, prefs);
+        amapHost.setActions(new amapCardHost.CardActions() {
+            public void onSearch() { showAmapSearch(); }
+            public void onPoi(String kind) { amapQuick(kind); }
+            public void onZoom(int dir) { amapZoom(dir); }
+            public void onMute() { amapMute(); }
+        });
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -550,6 +556,7 @@ public class Main extends Activity {
         try { unregisterReceiver(btConnReceiver); } catch (Throwable ignored) { }
         try { unregisterReceiver(voiceNavReceiver); } catch (Throwable ignored) { }
         try { if (amapHost != null) amapHost.stop(); } catch (Throwable ignored) { }
+        try { carCommand.releaseFmFocus(this); } catch (Throwable ignored) { }
         h.removeCallbacks(btTicker);
         h.removeCallbacks(aaWait);
         try { if (mediaWatcher != null) mediaWatcher.stop(); } catch (Throwable ignored) { }
@@ -1269,6 +1276,7 @@ public class Main extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (amapOverlay != null && amapOverlay.getVisibility() == View.VISIBLE) { hideAmapSearch(); return; }
         if (welcome != null) { welcome.skip(); return; }   // 2.38: Atrás salta la bienvenida
         if (videoBig != null && videoCard != null) { videoMode(videoCard, 0); return; }
         if (liveMap != null && liveMap.isExploring()) { liveMap.follow(); return; }
@@ -3100,6 +3108,11 @@ public class Main extends Activity {
     /** 高德原生 widget 托管（map_card_source=amap）；失败时 liveMap 继续工作。 */
     private amapCardHost amapHost;
     private View amapWidgetView;
+    private View amapOverlay;
+    private android.widget.EditText amapSearchEdit;
+    /** FM 最近一次 DATA_CHANGED 的时间与播放态；用来决定 ▶ 是播放还是暂停。 */
+    private boolean fmPlaying;
+    private long lastFmAt;
 
     private void buildAaCard() {
         if (videoBig != null) { ((ViewGroup) videoBig.getParent()).removeView(videoBig); videoBig = null; videoHome = null; }
@@ -3167,7 +3180,14 @@ public class Main extends Activity {
             // 高德 widget 自带地图画面与导航位图；停用内置地图，避免两套地图叠加。
             liveMap = null;
             seedLastLocation();
-            card.addView(amapWidgetView, amapCardHost.fill());
+            FrameLayout amapWrap = new FrameLayout(this);
+            amapWrap.addView(amapWidgetView, amapCardHost.fill());
+            try {
+                View amapTouch = amapHost == null ? null : amapHost.touchLayer();
+                if (amapTouch != null) amapWrap.addView(amapTouch, amapCardHost.fill());
+            } catch (Throwable ignored) { }
+            buildAmapOverlay(amapWrap);
+            card.addView(amapWrap, amapCardHost.fill());
             buildAaCardRest(card);
             startCenterPager();
             return;
@@ -3200,6 +3220,122 @@ public class Main extends Activity {
 
         buildAaCardRest(card);
         startCenterPager();
+    }
+
+    /** 高德卡片上的轻量交互层：点击高德 widget 的搜索/快捷按钮时覆盖在地图上。 */
+    private void buildAmapOverlay(FrameLayout parent) {
+        final FrameLayout veil = new FrameLayout(this);
+        veil.setBackgroundColor(0x99000000);
+        veil.setVisibility(View.GONE);
+        veil.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hideAmapSearch(); } });
+        amapOverlay = veil;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round((CARD & 0x00FFFFFF) | 0xF2000000, 14));
+        box.setPadding((int) (14 * s), (int) (14 * s), (int) (14 * s), (int) (14 * s));
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2);
+        bp.gravity = Gravity.CENTER;
+        veil.addView(box, bp);
+
+        amapSearchEdit = new android.widget.EditText(this);
+        amapSearchEdit.setHint("搜索目的地 / 地址 / 兴趣点");
+        amapSearchEdit.setSingleLine(true);
+        amapSearchEdit.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * s * FONT);
+        amapSearchEdit.setTextColor(TEXT);
+        amapSearchEdit.setHintTextColor(MUTED);
+        amapSearchEdit.setBackground(round(INNER, 10));
+        amapSearchEdit.setPadding((int) (10 * s), (int) (7 * s), (int) (10 * s), (int) (7 * s));
+        box.addView(amapSearchEdit, new LinearLayout.LayoutParams(-1, (int) (38 * s)));
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(amapButton("搜索", new View.OnClickListener() {
+            public void onClick(View v) {
+                String kw = amapSearchEdit == null ? null : amapSearchEdit.getText().toString().trim();
+                if (TextUtils.isEmpty(kw)) { toast("请输入目的地"); return; }
+                hideAmapSearch();
+                carCommand.amapSearch(Main.this, kw);
+            }
+        }), amapButtonLp());
+        row1.addView(amapButton("停车场", new View.OnClickListener() {
+            public void onClick(View v) { amapQuick("停车场"); }
+        }), amapButtonLp());
+        row1.addView(amapButton("加油站", new View.OnClickListener() {
+            public void onClick(View v) { amapQuick("加油站"); }
+        }), amapButtonLp());
+        box.addView(row1, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(amapButton("放大", new View.OnClickListener() {
+            public void onClick(View v) { amapZoom(1); }
+        }), amapButtonLp());
+        row2.addView(amapButton("缩小", new View.OnClickListener() {
+            public void onClick(View v) { amapZoom(-1); }
+        }), amapButtonLp());
+        row2.addView(amapButton("静音", new View.OnClickListener() {
+            public void onClick(View v) { amapMute(); }
+        }), amapButtonLp());
+        row2.addView(amapButton("关闭", new View.OnClickListener() {
+            public void onClick(View v) { hideAmapSearch(); }
+        }), amapButtonLp());
+        box.addView(row2, new LinearLayout.LayoutParams(-1, -2));
+
+        parent.addView(veil, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private LinearLayout.LayoutParams amapButtonLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (34 * s), 1f);
+        lp.rightMargin = (int) (6 * s);
+        return lp;
+    }
+
+    private TextView amapButton(String label, View.OnClickListener click) {
+        TextView b = tv(label, 13, TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(BTN, 9));
+        b.setPadding(0, (int) (6 * s), 0, (int) (6 * s));
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private void showAmapSearch() {
+        if (amapOverlay == null) return;
+        amapOverlay.setVisibility(View.VISIBLE);
+        if (amapSearchEdit != null) {
+            amapSearchEdit.requestFocus();
+            try {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(amapSearchEdit, 0);
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private void hideAmapSearch() {
+        if (amapOverlay == null) return;
+        amapOverlay.setVisibility(View.GONE);
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(amapOverlay.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+    }
+
+    private void amapQuick(String kind) {
+        hideAmapSearch();
+        carCommand.amapSearch(this, kind);
+    }
+
+    private void amapZoom(int dir) {
+        hideAmapSearch();
+        carCommand.amapAction(this, dir > 0 ? "zoom_in" : "zoom_out");
+    }
+
+    private void amapMute() {
+        hideAmapSearch();
+        carCommand.amapAction(this, "mute");
     }
 
     /** Deja el carrusel en la página de la última vez (el video solo se activa si se ve). */
@@ -9603,12 +9739,20 @@ public class Main extends Activity {
             public void onClick(View v) {
                 int which = code == KeyEvent.KEYCODE_MEDIA_NEXT ? 1 : code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? -1 : 0;
                 boolean done = false;
+                // 所有外部控制先上统一广播总线，后续刷机包整体改广播时只改 carCommand。
+                carCommand.mediaKey(Main.this, code, curSource == null ? "music" : curSource);
 
                 if (mediaWatcher != null && "ms".equals(curOrigin)) {
                     try { done = mediaWatcher.command(which); } catch (Throwable ignored) { }
                 }
-                // Radio FM de la unidad: next/prev cambia de emisora en lugar de canción.
+                // Radio FM de la unidad: next/prev 切台，play/pause 用音频焦点触发 FMAM 自己停播。
                 if (!done && "Radio".equals(curSource) && which != 0) done = sendRadioCommand(which);
+                if (!done && "Radio".equals(curSource) && which == 0) {
+                    if (SystemClock.elapsedRealtime() - lastFmAt > 5000) fmPlaying = false;
+                    fmPlaying = carCommand.fmToggle(Main.this, fmPlaying);
+                    playingState = fmPlaying;
+                    done = true;
+                }
                 if (!done && which == 0) done = startMusicApp();
                 if (!done && !sendBtCommand(code)) sendMediaKey(code);
                 h.postDelayed(new Runnable() { public void run() { updatePlayIcon(); } }, 600);
@@ -9666,17 +9810,8 @@ public class Main extends Activity {
      * El action NEXT del fabricante lleva un typo real: "ACITON_NEXT_STATION".
      */
     private boolean sendRadioCommand(int which) {
-        String a = which > 0 ? "com.clw.fmam.ACITON_NEXT_STATION" : "com.clw.fmam.ACTION_PREV_STATION";
-        boolean sent = false;
-        try {
-            sendBroadcast(new Intent(a).setPackage("com.clw.fmam"));
-            sent = true;
-        } catch (Throwable ignored) { }
-        try {
-            sendBroadcast(new Intent(a));
-            sent = true;
-        } catch (Throwable ignored) { }
-        return sent;
+        // 统一走 carCommand：先广播（为后续全广播架构预留），再 startService 兼容当前 FMAM。
+        return carCommand.fmSeek(this, which);
     }
 
     /** Si suena Bluetooth, controla directamente la app Bluetooth de fábrica (com.clw.btmusic). */
@@ -9811,6 +9946,11 @@ public class Main extends Activity {
         }
         if (t.title != null) curTitle = t.title;
         if (t.artist != null) curArtist = t.artist;
+        if ("Radio".equals(t.source)) { fmPlaying = true; lastFmAt = now; }
+        else if (hasContent && t.source != null) {
+            if (fmPlaying) carCommand.releaseFmFocus(this);
+            fmPlaying = false;
+        }
         if (t.source != null) curSource = t.source;
         if (t.durationMs > 0) durMs = t.durationMs;
         if (t.artSet) curArt = t.art;
