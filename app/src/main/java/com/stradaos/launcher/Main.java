@@ -591,9 +591,12 @@ public class Main extends Activity {
 
     static final int[] IDLE_MIN = {1, 2, 5, 10, 15, 30};
     static final int[] IDLE_COLORS = {0xFFFFFFFF, 0, 0xFF9AA0A8, 0xFFFFB13B};   // 0 = color de acento
+    // TZ: idle background — 0=theme gradient (default), 1=black, 2=owner's car photo
+    static final String[] IDLE_BG_LABELS = {"主题渐变", "纯黑", "我的车照"};
     private FrameLayout idleView;
     private TextView idleClock, idleDate, idleSpeedTv;
     private Gauge idleGauge;
+    private Bitmap idleBgBitmap;   // car-photo background copy, recycled on hide
     private boolean idleSwallow;
 
     private final Runnable idleRun = new Runnable() { public void run() { showIdle(); } };
@@ -635,7 +638,32 @@ public class Main extends Activity {
         boolean speedOn = sp != 3 && prefs.getBoolean("car_speed", true);
         if (!vertical && speedOn) f = Math.min(f, 1.25f);   // en horizontal, hora + velocímetro lado a lado deben caber en 1024
         FrameLayout ov = new FrameLayout(this);
-        ov.setBackgroundColor(Color.BLACK);
+        // TZ: idle background — theme gradient (default) / pure black / owner's car photo.
+        int idleBg = prefs.getInt("idle_bg", 0);
+        if (idleBg == 2) {
+            Bitmap photo = CarPhoto.load(this);
+            if (photo != null) {
+                idleBgBitmap = Bitmap.createBitmap(Math.max(1, boxW), Math.max(1, boxH), Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas cv = new android.graphics.Canvas(idleBgBitmap);
+                float sc = Math.max(idleBgBitmap.getWidth() / (float) photo.getWidth(),
+                                    idleBgBitmap.getHeight() / (float) photo.getHeight());
+                int dw = Math.round(photo.getWidth() * sc), dh = Math.round(photo.getHeight() * sc);
+                android.graphics.Rect dst = new android.graphics.Rect(
+                    (idleBgBitmap.getWidth() - dw) / 2, (idleBgBitmap.getHeight() - dh) / 2,
+                    (idleBgBitmap.getWidth() - dw) / 2 + dw, (idleBgBitmap.getHeight() - dh) / 2 + dh);
+                cv.drawBitmap(photo, null, dst, null);
+                cv.drawColor(0x99000000);   // dark scrim so white clock/date stay readable
+                ov.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(), idleBgBitmap));
+            } else {
+                ov.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),
+                    Prem.background(Math.max(1, boxW), Math.max(1, boxH), false, RED)));
+            }
+        } else if (idleBg == 1) {
+            ov.setBackgroundColor(Color.BLACK);
+        } else {
+            ov.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),
+                Prem.background(Math.max(1, boxW), Math.max(1, boxH), false, RED)));
+        }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER);
@@ -688,6 +716,7 @@ public class Main extends Activity {
         if (idleView == null) return;
         try { root.removeView(idleView); } catch (Throwable ignored) { }
         idleView = null; idleClock = idleDate = idleSpeedTv = null; idleGauge = null;
+        if (idleBgBitmap != null) { try { idleBgBitmap.recycle(); } catch (Throwable ignored) { } idleBgBitmap = null; }
     }
 
     private void updateIdleClock() {
@@ -1423,6 +1452,7 @@ public class Main extends Activity {
     private void build0(int W, int H) {
         root.removeAllViews();
         idleView = null; idleClock = idleDate = idleSpeedTv = null; idleGauge = null;
+        if (idleBgBitmap != null) { try { idleBgBitmap.recycle(); } catch (Throwable ignored) { } idleBgBitmap = null; }
         // versión de prueba: simular otra pantalla (p. ej. una ancha de 1920x720 en una tablet)
         int sim = getPackageName().endsWith(".debug") ? prefs.getInt("sim_screen", 0) : 0;
         if (sim > 0) {
@@ -12173,6 +12203,10 @@ public class Main extends Activity {
             choice(idl, "Color de la letra", null, new String[]{"Blanco", "Color de acento", "Gris suave", "Ámbar"},
                 prefs.getInt("idle_color", 0), new IntCb() { public void on(int i) {
                     prefs.edit().putInt("idle_color", i).apply(); showSettings(settingsCat);
+                }});
+            choice(idl, "Fondo", null, IDLE_BG_LABELS,
+                prefs.getInt("idle_bg", 0), new IntCb() { public void on(int i) {
+                    prefs.edit().putInt("idle_bg", i).apply(); showSettings(settingsCat);
                 }});
             row(idl, "Ver ahora", "Toca la pantalla para volver", null, new Runnable() { public void run() { showIdle(); } });
         }
