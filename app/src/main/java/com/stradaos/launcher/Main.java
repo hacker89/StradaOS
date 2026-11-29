@@ -566,8 +566,17 @@ public class Main extends Activity {
     protected void onResume() {
         super.onResume();
         if (videoCard != null) videoCard.onResume();
-        // 高德 widget 的更新广播只发给已 startListening 的宿主；从后台回来要重新接上。
-        try { if (amapHost != null && amapHost.isBound()) amapHost.start(); } catch (Throwable ignored) { }
+        // 高德 widget：授权界面返回后不回调 onActivityResult，只能在这里检测。
+        // 若已切换到高德卡片且落盘的 widget id 已生效，则重建桌面把高德 widget 显示出来；
+        // 同时 startListening() 让宿主重新接上 widget 更新广播。
+        try {
+            if (amapHost != null && amapHost.installed() && "amap".equals(prefs.getString("map_card_source", "internal"))) {
+                amapHost.start();
+                if (!amapHost.isBound() && amapHost.tryAdopt(prefs)) {
+                    h.postDelayed(new Runnable() { public void run() { rebuild(); } }, 300);
+                }
+            }
+        } catch (Throwable ignored) { }
         Obd.addListener(obdWatch);
         try { odoFromObd(); } catch (Throwable ignored) { }   // lo recorrido con el escáner mientras StradaOS estaba detrás
         if (homeFixing && SDK < 29) h.postDelayed(new Runnable() { public void run() { homeResult(); } }, 700);
