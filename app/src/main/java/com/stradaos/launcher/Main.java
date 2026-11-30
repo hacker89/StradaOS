@@ -12669,7 +12669,7 @@ public class Main extends Activity {
             new IntCb() { public void on(int i) {
                 prefs.edit().putString("voiceNavMode", i == 1 ? "app" : "card").apply(); showSettings(settingsCat);
             }});
-        row(nv, "语音测试", "Toca para oír una frase de prueba y ver qué motor de voz usa el equipo", null,
+        row(nv, "语音测试", "点击听一句中文测试语音，并显示本车机实际使用的语音引擎", null,
             new Runnable() { public void run() { Nav.speakTest(Main.this); } });
         final boolean navIn = "internal".equals(prefs.getString("nav_app", null));
         if (navIn) {
