@@ -1509,7 +1509,7 @@ public class Main extends Activity {
         dockCount = Math.max(4, Math.min(10, prefs.getInt("dock_count", 7)));
         int fs = prefs.getInt("font_size", 1);
         // V13: 以旧 XL(1.25) 作为新 S 基准，其余档位按原比例(0.9:1:1.12:1.25)等比放大 1.389 倍。
-        FONT = fs == 0 ? 1.25f : fs == 2 ? 1.56f : fs == 3 ? 1.74f : 1.39f;
+        FONT = fs == 0 ? 1.0f : fs == 2 ? 1.3f : fs == 3 ? 1.4f : 1.2f;
         playerLeft = "left".equals(prefs.getString("player_side", "right"));
         showCar = prefs.getBoolean("show_car", true);
         showMap = true;   // «ocultar el mapa» del PR #35 queda para más adelante
@@ -1761,14 +1761,14 @@ public class Main extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setBaselineAligned(true);
         timeTv = tv("", 30, TEXT, true);
-        dateTv = tv("", 14, MUTED, false);
+        dateTv = tv("", 18, MUTED, false);
         dateTv.setPadding((int) (12 * s), 0, 0, 0);
         row.addView(timeTv);
         row.addView(dateTv);
         topSpeedTv = null;
         if (!showCar && carSpeed && !prefs.getBoolean("map_gauge", false)) {
             // sin tarjeta del vehículo, la velocidad se muestra aquí
-            topSpeedTv = tv("", 15, TEXT, true);
+            topSpeedTv = tv("", 20, TEXT, true);
             topSpeedTv.setPadding((int) (16 * s), 0, 0, 0);
             row.addView(topSpeedTv);
         }
@@ -3299,15 +3299,15 @@ public class Main extends Activity {
     private TextView audioVolButton(String label, final int dir) {
         TextView b = tv(label, 18, TEXT, true);   // V13: 音量键放大（原 14）
         b.setGravity(Gravity.CENTER);
-        b.setBackground(round(BTN, 8));
+        b.setBackground(round(BTN, 14));   // V13 美化: 更圆润，像音量键
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cardsVolume(dir); } });
         return b;
     }
 
     private TextView audioMuteButton(String label, final boolean mute) {
-        TextView b = tv(label, 15, TEXT, true);   // V13: 静音/恢复放大（原 12）
+        TextView b = tv(label, 13, MUTED, true);   // V13 美化: 静音/恢复弱化为次要操作（原 15 TEXT）
         b.setGravity(Gravity.CENTER);
-        b.setBackground(round(BTN, 8));
+        b.setBackground(round(BTN, 12));   // V13 美化: 弱化圆角
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setAudioMuted(mute); } });
         return b;
     }
@@ -3450,6 +3450,8 @@ public class Main extends Activity {
             public void onClick(View v) { openNavSearch(); }
         });
         if (amapWidgetView != null || !prefs.getBoolean("map_live", true) || !"internal".equals(prefs.getString("nav_app", null))) goBtn.setVisibility(View.GONE);
+        // V13: 首选导航应用不是内置时，「前往」已隐藏，实时/离线地图角标也没必要显示。
+        if (!"internal".equals(prefs.getString("nav_app", null))) topRow.setVisibility(View.GONE);
         navSearchBtn = goBtn;
         mapTagBox = topRow;
         placeWrap(card, topRow, 16, 16);
@@ -4158,7 +4160,8 @@ public class Main extends Activity {
             if (navLaneBox != null) navLaneBox.setVisibility(View.GONE);
             if (speedSignTv != null) speedSignTv.setVisibility(View.GONE);
             if (camBadgeTv != null) camBadgeTv.setVisibility(View.GONE);
-            mapTagBox.setVisibility(View.VISIBLE);
+            // V13: 首选导航应用非内置时角标不显示（与「前往」按钮一致）。
+            mapTagBox.setVisibility("internal".equals(prefs.getString("nav_app", null)) ? View.VISIBLE : View.GONE);
             return;
         }
         mapTagBox.setVisibility(View.GONE);
@@ -4240,17 +4243,18 @@ public class Main extends Activity {
         LinearLayout vol = new LinearLayout(this);
         vol.setOrientation(LinearLayout.HORIZONTAL);
         vol.setGravity(Gravity.CENTER_VERTICAL);
-        vol.setBackground(round((CARD & 0x00FFFFFF) | 0x33000000, 9));
-        TextView vdn = audioVolButton("−", -1), vup = audioVolButton("＋", 1);
-        audioVolTv = tv("", 14, MUTED, true);   // V13: 百分比放大（原 11）
+        vol.setBackground(round((CARD & 0x00FFFFFF) | 0x50000000, 11));   // V13 美化: 底板加深、圆角加大
+        TextView vdn = audioVolButton("−", -1), vup = audioVolButton("+", 1);
+        audioVolTv = tv("", 17, TEXT, true);   // V13 美化: 百分比作视觉中心，亮色加大（原 14 MUTED）
         audioVolTv.setGravity(Gravity.CENTER);
         // V13: 整行加高到 30px、加宽到 210px，配合放大后的字号（原 24/182）
-        vol.addView(vdn, new LinearLayout.LayoutParams((int) (26 * s), (int) (30 * s)));
-        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (46 * s), (int) (30 * s)));
-        vol.addView(vup, new LinearLayout.LayoutParams((int) (26 * s), (int) (30 * s)));
-        vol.addView(audioMuteButton("静音", true), new LinearLayout.LayoutParams((int) (52 * s), (int) (30 * s)));
-        vol.addView(audioMuteButton("恢复", false), new LinearLayout.LayoutParams((int) (52 * s), (int) (30 * s)));
-        place(card, vol, 14, 8, 210, 30);
+        vol.addView(vdn, new LinearLayout.LayoutParams((int) (32 * s), (int) (30 * s)));
+        // V13: no percentage text (was squeezed into "6..." and looked bad) — width 0, view kept for setText.
+        vol.addView(audioVolTv, new LinearLayout.LayoutParams((int) (0 * s), (int) (30 * s)));
+        vol.addView(vup, new LinearLayout.LayoutParams((int) (32 * s), (int) (30 * s)));
+        vol.addView(audioMuteButton("静音", true), new LinearLayout.LayoutParams((int) (58 * s), (int) (30 * s)));
+        vol.addView(audioMuteButton("恢复", false), new LinearLayout.LayoutParams((int) (58 * s), (int) (30 * s)));
+        place(card, vol, 14, 8, 228, 30);
         audioVolRow = vol;
         updateCardsVol();
         playerArt = new PlayerArt(this, s, asset("ic/music_note.png"));
@@ -4266,7 +4270,7 @@ public class Main extends Activity {
             place(card, playerArt, 14, 14, A, A);
             card.removeView(audioLbl);
             card.removeView(sourceTv);
-            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 34, 210, 30);
+            if (audioVolRow != null) place(card, audioVolRow, 14, cardH - 34, 228, 30);
             sourceTv.setGravity(Gravity.LEFT);
             place(card, sourceTv, tx, 22, tw, 18);
             trackTv = tv("Nada sonando", 20, TEXT, true);
@@ -12687,8 +12691,11 @@ public class Main extends Activity {
                 ttKey.length() > 0 ? "Configurada" : "Ninguna",
                 edit("tomtom_key", "Clave API gratis de TomTom", ""));
         }
+        // V13: 地图来源分组——高德卡片模式下不再显示任何内置地图参数（亮度/导航偏好/离线地图/高级）。
+        // 上面的「地图卡来源」「导航 App」「语音导航/测试」是通用项，两种模式都保留。
+        if (amapCard) return;
         LinearLayout m = mo;
-        if (!amapCard) {
+        {
             segmented(m, "Brillo del mapa", "Solo en modo oscuro", new String[]{"Bajo", "Medio", "Alto"}, prefs.getInt("map_bright", 1), new IntCb() { public void on(int i) {
                 prefs.edit().putInt("map_bright", i).apply(); rebuild();
             }});
